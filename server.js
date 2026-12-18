@@ -77,11 +77,64 @@ function validText(value, max = 200) {
   return s.length > 0 && s.length <= max ? s : null;
 }
 
+// Busboy (multer 1.x) decodes multipart filenames as latin1 by default.
+// Browsers/phones send UTF-8, so Azərbaycan hərfləri break into mojibake
+// ("mÃ¼asir" -> "mã¼asir") and Supabase Storage rejects the object key.
+const CP1252_HIGH = {
+  0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
+  0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160,
+  0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019,
+  0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+  0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153,
+  0x9e: 0x017e, 0x9f: 0x0178,
+};
+const CP1252_REVERSE = new Map(
+  Object.entries(CP1252_HIGH).map(([byte, cp]) => [cp, Number(byte)])
+);
+
+function cp1252ToBuffer(str) {
+  const bytes = [];
+  for (const ch of str) {
+    const cp = ch.codePointAt(0);
+    const mapped = CP1252_REVERSE.get(cp);
+    if (mapped !== undefined) {
+      bytes.push(mapped);
+    } else if (cp <= 0xff) {
+      bytes.push(cp);
+    } else {
+      return null;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function fixFilenameEncoding(name) {
+  const raw = String(name || '');
+  if (/^[\x20-\x7e]*$/.test(raw)) return raw;        // already ASCII
+  if (!/[ÃãÂâÉéÐðÑñ]/u.test(raw)) return raw;        // no typical mojibake marker
+  const buf = cp1252ToBuffer(raw);
+  if (!buf) return raw;
+  const decoded = buf.toString('utf8');
+  return decoded.includes('\uFFFD') ? raw : decoded;
+}
+
+// Storage object keys stay plain ASCII — Supabase rejects exotic characters.
+function storageSafeName(name) {
+  return String(name || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 120);
+}
+
 function safeFileName(name) {
-  // Keep extension, sanitize base
+  // Keep extension, sanitize base into an ASCII-only storage key
   const ext = getExt(name);
   const base = path.basename(name, ext);
-  const cleanBase = sanitizeName(base) || 'file';
+  const cleanBase = storageSafeName(base) || 'file';
   return cleanBase + ext.toLowerCase();
 }
 
@@ -658,6 +711,9 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
     const file = req.file;
     if (!isUuid(subjectId)) return res.status(400).json({ error: 'YanlД±Еџ subjectId formatД±.' });
     if (!file) return res.status(400).json({ error: 'Fayl seГ§ilmЙ™yib.' });
+
+    // Repair multipart filename encoding before validation / storage key creation
+    if (file.originalname) file.originalname = fixFilenameEncoding(file.originalname);
 
     const validationError = validateUploadMeta(fileType, file);
     if (validationError) return res.status(400).json({ error: validationError });
