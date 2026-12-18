@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universitet Təqdimat Yükləmə</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="page-bg">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M4 7.5L12 3L20 7.5L12 12L4 7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+              <path d="M7 9.5V13.5C7 15.9853 9.23858 18 12 18C14.7614 18 17 15.9853 17 13.5V9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <path d="M20 8V12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">Təqdimat və Referat Qəbulu</div>
+            <div class="brand-subtitle">Universitet üçün sadə yükləmə portalı</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <a class="btn btn-ghost btn-small" href="/admin.html" title="Admin panel">Admin</a>
+          <div id="userBadge" class="user-badge hidden">
+            <span id="userBadgeName"></span>
+            <button id="logoutBtn" class="btn btn-ghost btn-small" type="button">Çıxış</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <!-- LOGIN CARD -->
+      <section id="loginSection" class="card card-narrow">
+        <div class="card-header">
+          <p class="eyebrow">Tələbə girişi</p>
+          <h1 class="card-title">Sistemə daxil olun</h1>
+          <p class="card-desc">Daxil olmaq üçün ad, soyad və FİN kodunuzu yazın. Yalnız admin tərəfindən siyahıya əlavə edilmiş tələbələr daxil ola bilər.</p>
+        </div>
+        <form id="loginForm" class="form" novalidate>
+          <div class="form-row">
+            <label class="field">
+              <span class="label">Ad</span>
+              <input id="firstName" name="firstName" class="input" type="text" placeholder="Məs: Aysel" autocomplete="given-name" required />
+            </label>
+            <label class="field">
+              <span class="label">Soyad</span>
+              <input id="lastName" name="lastName" class="input" type="text" placeholder="Məs: Məmmədova" autocomplete="family-name" required />
+            </label>
+          </div>
+          <label class="field">
+            <span class="label">FİN kod</span>
+            <input id="finCode" name="finCode" class="input" type="text" placeholder="FİN kodunuzu daxil edin" autocomplete="off" required />
+            <span class="help-text">FİN kod böyük/kiçik hərfə həssas deyil.</span>
+          </label>
+          <div id="loginError" class="alert alert-error hidden" role="alert"></div>
+          <button id="loginBtn" class="btn btn-primary btn-block" type="submit">
+            <span class="btn-text">Daxil ol</span>
+          </button>
+        </form>
+        <p class="muted-note">Problem yaranarsa müəlliminiz və ya adminlə əlaqə saxlayın.</p>
+      </section>
+
+      <!-- SUBJECTS / UPLOAD SECTION -->
+      <section id="appSection" class="hidden">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Fənnlər</p>
+            <h2 class="section-title">Fənni seçin və faylınızı yükləyin</h2>
+            <p class="section-desc">Hər fənn üçün 1 Word və 1 Slayd (PPT/PDF) yükləyə bilərsiniz. Yüklədiyiniz faylı istədiyiniz vaxt dəyişə və ya silə bilərsiniz.</p>
+          </div>
+          <button id="refreshSubjectsBtn" class="btn btn-ghost" type="button" title="Yenilə">Yenilə</button>
+        </div>
+
+        <div id="subjectsGrid" class="subjects-grid">
+          <!-- Subject cards rendered by JS -->
+        </div>
+        <div id="subjectsEmpty" class="empty-state hidden">
+          <div class="empty-icon">📁</div>
+          <h3>Hələ fənn əlavə edilməyib</h3>
+          <p>Admin paneldən fənn əlavə edildikdən sonra burada görünəcək.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <span>© <span id="year"></span> Universitet yükləmə portalı</span>
+        <span class="footer-muted">Fayllar təhlükəsiz şəkildə Supabase-də saxlanılır</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- SUBJECT UPLOAD MODAL -->
+  <div id="subjectModal" class="modal hidden" aria-hidden="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">Fənn</p>
+          <h3 id="modalTitle" class="modal-title">Fənn adı</h3>
+          <p class="modal-subtitle">Aşağıdakı bölmələrdən uyğun faylı seçib yükləyin.</p>
+        </div>
+        <button id="modalClose" class="icon-btn" type="button" aria-label="Bağla">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div id="modalNotice" class="alert hidden"></div>
+
+        <div class="upload-cards">
+          <!-- WORD -->
+          <div class="upload-card">
+            <div class="upload-card-top">
+              <div class="upload-icon upload-icon-word" aria-hidden="true">
+                <span>W</span>
+              </div>
+              <div>
+                <h4 class="upload-card-title">Word sənədi</h4>
+                <p class="upload-card-desc">Qəbul edilən formatlar: .doc, .docx (maks. 5 MB)</p>
+              </div>
+            </div>
+
+            <div id="wordStatus" class="file-status">
+              <span class="status-pill status-empty">Yüklənməyib</span>
+            </div>
+
+            <div class="upload-actions">
+              <label class="btn btn-secondary btn-block file-label">
+                <input id="wordInput" type="file" accept=".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+                <span id="wordBtnText">Word yüklə</span>
+              </label>
+              <div class="upload-sub-actions">
+                <button id="wordDeleteBtn" class="btn btn-danger-soft btn-small hidden" type="button">Sil</button>
+              </div>
+            </div>
+            <div id="wordProgress" class="progress-line hidden"><span></span></div>
+          </div>
+
+          <!-- SLIDE -->
+          <div class="upload-card">
+            <div class="upload-card-top">
+              <div class="upload-icon upload-icon-slide" aria-hidden="true">
+                <span>S</span>
+              </div>
+              <div>
+                <h4 class="upload-card-title">Slayd / PDF</h4>
+                <p class="upload-card-desc">Qəbul edilən formatlar: .ppt, .pptx, .pdf (maks. 15 MB)</p>
+              </div>
+            </div>
+
+            <div id="slideStatus" class="file-status">
+              <span class="status-pill status-empty">Yüklənməyib</span>
+            </div>
+
+            <div class="upload-actions">
+              <label class="btn btn-secondary btn-block file-label">
+                <input id="slideInput" type="file" accept=".ppt,.pptx,.pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf" hidden />
+                <span id="slideBtnText">Slayd yüklə</span>
+              </label>
+              <div class="upload-sub-actions">
+                <button id="slideDeleteBtn" class="btn btn-danger-soft btn-small hidden" type="button">Sil</button>
+              </div>
+            </div>
+            <div id="slideProgress" class="progress-line hidden"><span></span></div>
+          </div>
+        </div>
+
+        <p class="modal-footnote">Qeyd: Eyni tip faylı yenidən yükləsəniz, köhnə fayl avtomatik əvəz olunacaq.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

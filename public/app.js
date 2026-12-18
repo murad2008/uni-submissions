@@ -1,0 +1,451 @@
+/**
+ * Student-facing logic
+ * - Login with firstName/lastName/FIN
+ * - List subjects
+ * - Upload/replace/delete own Word & Slide per subject
+ */
+(() => {
+  'use strict';
+
+  // ---------- State ----------
+  const state = {
+    student: loadStudent(),
+    subjects: [],
+    currentSubject: null,
+    currentSubmissions: [], // for current subject
+  };
+
+  // ---------- Elements ----------
+  const loginSection = document.getElementById('loginSection');
+  const appSection = document.getElementById('appSection');
+  const loginForm = document.getElementById('loginForm');
+  const loginError = document.getElementById('loginError');
+  const loginBtn = document.getElementById('loginBtn');
+  const userBadge = document.getElementById('userBadge');
+  const userBadgeName = document.getElementById('userBadgeName');
+  const logoutBtn = document.getElementById('logoutBtn');
+  const subjectsGrid = document.getElementById('subjectsGrid');
+  const subjectsEmpty = document.getElementById('subjectsEmpty');
+  const refreshSubjectsBtn = document.getElementById('refreshSubjectsBtn');
+
+  // Modal
+  const subjectModal = document.getElementById('subjectModal');
+  const modalBackdrop = document.getElementById('modalBackdrop');
+  const modalClose = document.getElementById('modalClose');
+  const modalTitle = document.getElementById('modalTitle');
+  const modalNotice = document.getElementById('modalNotice');
+  const wordInput = document.getElementById('wordInput');
+  const slideInput = document.getElementById('slideInput');
+  const wordStatus = document.getElementById('wordStatus');
+  const slideStatus = document.getElementById('slideStatus');
+  const wordDeleteBtn = document.getElementById('wordDeleteBtn');
+  const slideDeleteBtn = document.getElementById('slideDeleteBtn');
+  const wordBtnText = document.getElementById('wordBtnText');
+  const slideBtnText = document.getElementById('slideBtnText');
+  const wordProgress = document.getElementById('wordProgress');
+  const slideProgress = document.getElementById('slideProgress');
+
+  // ---------- Utils ----------
+  function loadStudent() {
+    try {
+      const raw = localStorage.getItem('student');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      // Köhnə formatda token yoxdursa, yenidən giriş tələb olunur.
+      if (!parsed || !parsed.id || !parsed.token) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveStudent(student) {
+    state.student = student;
+    localStorage.setItem('student', JSON.stringify(student));
+  }
+
+  function clearStudent() {
+    state.student = null;
+    localStorage.removeItem('student');
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString('az-AZ', {
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit'
+      });
+    } catch {
+      return iso;
+    }
+  }
+
+  function showToast(message, type = 'info') {
+    const container = document.getElementById('toastContainer');
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 200ms ease';
+      setTimeout(() => el.remove(), 220);
+    }, 2800);
+  }
+
+  function setLoginError(msg) {
+    if (!msg) {
+      loginError.classList.add('hidden');
+      loginError.textContent = '';
+      return;
+    }
+    loginError.textContent = msg;
+    loginError.classList.remove('hidden');
+  }
+
+  function showModalNotice(msg, kind = 'info') {
+    if (!msg) {
+      modalNotice.className = 'alert hidden';
+      modalNotice.textContent = '';
+      return;
+    }
+    modalNotice.className = `alert alert-${kind === 'error' ? 'error' : kind === 'success' ? 'success' : 'info'}`;
+    modalNotice.textContent = msg;
+  }
+
+  async function api(path, options = {}) {
+    const headers = Object.assign({ 'Accept': 'application/json' }, options.headers || {});
+    if (state.student && state.student.token) {
+      headers['x-student-token'] = state.student.token;
+    }
+    // Don't set Content-Type for FormData (browser sets boundary)
+    if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, { ...options, headers });
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json().catch(() => ({})) : null;
+    if (!res.ok) {
+      const msg = (data && data.error) || `Xəta baş verdi (${res.status})`;
+      const err = new Error(msg);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  // ---------- Auth / UI state ----------
+  function syncAuthUI() {
+    const loggedIn = !!(state.student && state.student.id);
+    loginSection.classList.toggle('hidden', loggedIn);
+    appSection.classList.toggle('hidden', !loggedIn);
+    userBadge.classList.toggle('hidden', !loggedIn);
+    if (loggedIn) {
+      userBadgeName.textContent = `${state.student.firstName} ${state.student.lastName}`;
+    } else {
+      userBadgeName.textContent = '';
+    }
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setLoginError('');
+    const firstName = document.getElementById('firstName').value.trim();
+    const lastName = document.getElementById('lastName').value.trim();
+    const fin = document.getElementById('finCode').value.trim();
+
+    if (!firstName || !lastName || !fin) {
+      setLoginError('Zəhmət olmasa ad, soyad və FİN kodu daxil edin.');
+      return;
+    }
+
+    loginBtn.disabled = true;
+    loginBtn.querySelector('.btn-text').textContent = 'Yoxlanılır...';
+    try {
+      const data = await api('/api/student/login', {
+        method: 'POST',
+        body: JSON.stringify({ firstName, lastName, fin }),
+      });
+      saveStudent({ ...data.student, token: data.token });
+      syncAuthUI();
+      await loadSubjects();
+      showToast('Uğurla daxil oldunuz.', 'success');
+    } catch (err) {
+      setLoginError(err.message || 'Giriş zamanı xəta baş verdi.');
+    } finally {
+      loginBtn.disabled = false;
+      loginBtn.querySelector('.btn-text').textContent = 'Daxil ol';
+    }
+  }
+
+  function handleLogout() {
+    clearStudent();
+    closeModal();
+    syncAuthUI();
+    setLoginError('');
+    loginForm.reset();
+  }
+
+  // ---------- Subjects ----------
+  async function loadSubjects() {
+    subjectsGrid.innerHTML = '<div class="muted-note" style="padding:8px 0;">Fənnlər yüklənir...</div>';
+    subjectsEmpty.classList.add('hidden');
+    try {
+      const data = await api('/api/subjects');
+      state.subjects = data.subjects || [];
+      renderSubjects();
+    } catch (err) {
+      subjectsGrid.innerHTML = '';
+      subjectsEmpty.classList.remove('hidden');
+      subjectsEmpty.innerHTML = `
+        <div class="empty-icon">⚠️</div>
+        <h3>Fənnlər yüklənmədi</h3>
+        <p>${escapeHtml(err.message)}</p>
+      `;
+    }
+  }
+
+  function renderSubjects() {
+    if (!state.subjects.length) {
+      subjectsGrid.innerHTML = '';
+      subjectsEmpty.classList.remove('hidden');
+      subjectsEmpty.innerHTML = `
+        <div class="empty-icon">📁</div>
+        <h3>Hələ fənn əlavə edilməyib</h3>
+        <p>Admin paneldən fənn əlavə edildikdən sonra burada görünəcək.</p>
+      `;
+      return;
+    }
+
+    subjectsEmpty.classList.add('hidden');
+    subjectsGrid.innerHTML = state.subjects.map((s) => `
+      <button class="subject-card" type="button" data-subject-id="${escapeHtml(s.id)}" data-subject-name="${escapeHtml(s.name)}">
+        <div class="subject-card-top">
+          <div class="folder-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M3 7.5C3 6.67157 3.67157 6 4.5 6H9L10.5 8H19.5C20.3284 8 21 8.67157 21 9.5V17.5C21 18.3284 20.3284 19 19.5 19H4.5C3.67157 19 3 18.3284 3 17.5V7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <span class="subject-card-arrow" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M9 6L15 12L9 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </span>
+        </div>
+        <h3 class="subject-name">${escapeHtml(s.name)}</h3>
+        <div class="subject-meta">
+          <span>${Number(s.file_count || 0)} sənəd</span>
+          <span class="subject-meta-dot"></span>
+          <span>Yükləmək üçün açın</span>
+        </div>
+      </button>
+    `).join('');
+
+    subjectsGrid.querySelectorAll('[data-subject-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openSubjectModal(btn.getAttribute('data-subject-id'), btn.getAttribute('data-subject-name'));
+      });
+    });
+  }
+
+  // ---------- Modal / submissions ----------
+  function openSubjectModal(subjectId, subjectName) {
+    state.currentSubject = { id: subjectId, name: subjectName };
+    modalTitle.textContent = subjectName;
+    showModalNotice('');
+    resetUploadUI();
+    subjectModal.classList.remove('hidden');
+    subjectModal.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    loadMySubmissions();
+  }
+
+  function closeModal() {
+    subjectModal.classList.add('hidden');
+    subjectModal.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    state.currentSubject = null;
+    state.currentSubmissions = [];
+    resetUploadUI();
+    // clear file inputs
+    wordInput.value = '';
+    slideInput.value = '';
+  }
+
+  function resetUploadUI() {
+    setFileStatus('word', null);
+    setFileStatus('slide', null);
+    setProgress('word', false);
+    setProgress('slide', false);
+  }
+
+  function setProgress(type, on) {
+    const el = type === 'word' ? wordProgress : slideProgress;
+    el.classList.toggle('hidden', !on);
+  }
+
+  function setFileStatus(type, submission) {
+    const statusEl = type === 'word' ? wordStatus : slideStatus;
+    const deleteBtn = type === 'word' ? wordDeleteBtn : slideDeleteBtn;
+    const btnText = type === 'word' ? wordBtnText : slideBtnText;
+
+    if (!submission) {
+      statusEl.innerHTML = '<span class="status-pill status-empty">Yüklənməyib</span>';
+      deleteBtn.classList.add('hidden');
+      deleteBtn.dataset.id = '';
+      btnText.textContent = type === 'word' ? 'Word yüklə' : 'Slayd yüklə';
+      return;
+    }
+
+    statusEl.innerHTML = `
+      <span class="status-pill status-ok">Yüklənib</span>
+      <div class="file-name">${escapeHtml(submission.original_name)}</div>
+      <div class="file-meta">${formatBytes(submission.file_size)} · ${formatDate(submission.updated_at || submission.created_at)}</div>
+    `;
+    deleteBtn.classList.remove('hidden');
+    deleteBtn.dataset.id = submission.id;
+    btnText.textContent = type === 'word' ? 'Word-u dəyiş' : 'Slaydı dəyiş';
+  }
+
+  async function loadMySubmissions() {
+    if (!state.currentSubject) return;
+    wordStatus.innerHTML = '<span class="status-pill status-loading">Yüklənir...</span>';
+    slideStatus.innerHTML = '<span class="status-pill status-loading">Yüklənir...</span>';
+    try {
+      const data = await api(`/api/my/submissions?subjectId=${encodeURIComponent(state.currentSubject.id)}`);
+      state.currentSubmissions = data.submissions || [];
+      const word = state.currentSubmissions.find((s) => s.file_type === 'word') || null;
+      const slide = state.currentSubmissions.find((s) => s.file_type === 'slide') || null;
+      setFileStatus('word', word);
+      setFileStatus('slide', slide);
+    } catch (err) {
+      setFileStatus('word', null);
+      setFileStatus('slide', null);
+      showModalNotice(err.message, 'error');
+    }
+  }
+
+  function validateFile(type, file) {
+    const name = file.name || '';
+    const ext = (name.includes('.') ? '.' + name.split('.').pop() : '').toLowerCase();
+    if (type === 'word') {
+      const allowed = ['.doc', '.docx'];
+      if (!allowed.includes(ext)) return 'Word faylı yalnız .doc və ya .docx formatında ola bilər.';
+      if (file.size > 5 * 1024 * 1024) return 'Word faylı maksimum 5 MB ola bilər.';
+    } else {
+      const allowed = ['.ppt', '.pptx', '.pdf'];
+      if (!allowed.includes(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
+      if (file.size > 15 * 1024 * 1024) return 'Slayd faylı maksimum 15 MB ola bilər.';
+    }
+    return null;
+  }
+
+  async function uploadFile(type, file) {
+    if (!state.currentSubject) return;
+    const errMsg = validateFile(type, file);
+    if (errMsg) {
+      showModalNotice(errMsg, 'error');
+      return;
+    }
+
+    showModalNotice('');
+    setProgress(type, true);
+    const input = type === 'word' ? wordInput : slideInput;
+    input.disabled = true;
+
+    const form = new FormData();
+    form.append('subjectId', state.currentSubject.id);
+    form.append('fileType', type);
+    form.append('file', file);
+
+    try {
+      const data = await api('/api/submissions', { method: 'POST', body: form });
+      const msg = data.replaced ? 'Fayl yeniləndi.' : 'Fayl yükləndi.';
+      showToast(msg, 'success');
+      showModalNotice(msg, 'success');
+      await loadMySubmissions();
+      // Refresh subject counts in background
+      loadSubjects();
+    } catch (err) {
+      showModalNotice(err.message, 'error');
+      showToast(err.message, 'error');
+    } finally {
+      setProgress(type, false);
+      input.disabled = false;
+      input.value = '';
+    }
+  }
+
+  async function deleteFile(type) {
+    const btn = type === 'word' ? wordDeleteBtn : slideDeleteBtn;
+    const id = btn.dataset.id;
+    if (!id) return;
+    if (!confirm('Bu faylı silmək istədiyinizə əminsiniz?')) return;
+
+    try {
+      await api(`/api/submissions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Fayl silindi.', 'success');
+      showModalNotice('Fayl silindi.', 'success');
+      await loadMySubmissions();
+      loadSubjects();
+    } catch (err) {
+      showModalNotice(err.message, 'error');
+      showToast(err.message, 'error');
+    }
+  }
+
+  // ---------- Events ----------
+  function bindEvents() {
+    document.getElementById('year').textContent = String(new Date().getFullYear());
+
+    loginForm.addEventListener('submit', handleLogin);
+    logoutBtn.addEventListener('click', handleLogout);
+    refreshSubjectsBtn.addEventListener('click', loadSubjects);
+
+    modalBackdrop.addEventListener('click', closeModal);
+    modalClose.addEventListener('click', closeModal);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !subjectModal.classList.contains('hidden')) closeModal();
+    });
+
+    wordInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) uploadFile('word', file);
+    });
+    slideInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) uploadFile('slide', file);
+    });
+
+    wordDeleteBtn.addEventListener('click', () => deleteFile('word'));
+    slideDeleteBtn.addEventListener('click', () => deleteFile('slide'));
+  }
+
+  // ---------- Init ----------
+  async function init() {
+    bindEvents();
+    syncAuthUI();
+    if (state.student && state.student.id) {
+      await loadSubjects();
+    }
+  }
+
+  init();
+})();

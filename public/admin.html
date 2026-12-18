@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel - Təqdimat Qəbulu</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="page-bg">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M4 7.5L12 3L20 7.5L12 12L4 7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+              <path d="M7 9.5V13.5C7 15.9853 9.23858 18 12 18C14.7614 18 17 15.9853 17 13.5V9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <path d="M20 8V12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">Admin Panel</div>
+            <div class="brand-subtitle">Fənnlər, tələbələr və yükləmələr</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <a class="btn btn-ghost btn-small" href="/">Tələbə səhifəsi</a>
+          <button id="adminLogoutBtn" class="btn btn-ghost btn-small hidden" type="button">Çıxış</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <!-- ADMIN LOGIN -->
+      <section id="adminLoginSection" class="card card-narrow">
+        <div class="card-header">
+          <p class="eyebrow">İdarəetmə</p>
+          <h1 class="card-title">Admin girişi</h1>
+          <p class="card-desc">Admin panelə daxil olmaq üçün şifrəni yazın. Şifrə serverin <code>.env</code> faylında təyin olunur.</p>
+        </div>
+        <form id="adminLoginForm" class="form" novalidate>
+          <label class="field">
+            <span class="label">Admin şifrəsi</span>
+            <input id="adminPassword" class="input" type="password" placeholder="Şifrəni daxil edin" autocomplete="current-password" required />
+          </label>
+          <div id="adminLoginError" class="alert alert-error hidden" role="alert"></div>
+          <button class="btn btn-primary btn-block" type="submit">Daxil ol</button>
+        </form>
+      </section>
+
+      <!-- ADMIN DASHBOARD -->
+      <section id="adminDashboard" class="hidden">
+        <!-- Storage + summary -->
+        <div class="stats-overview">
+          <div class="card stat-card">
+            <div class="stat-card-head">
+              <div>
+                <p class="eyebrow">Yaddaş</p>
+                <h2 class="stat-title">İstifadə olunan yer</h2>
+              </div>
+              <div class="stat-badge" id="storagePercentBadge">0%</div>
+            </div>
+            <div class="storage-numbers">
+              <div class="storage-main">
+                <span id="usedStorageText" class="storage-used">0 MB</span>
+                <span class="storage-sep">/</span>
+                <span id="quotaStorageText" class="storage-quota">1024 MB</span>
+              </div>
+              <div class="storage-remaining">Qalıq yer: <strong id="remainingStorageText">1024 MB</strong></div>
+            </div>
+            <div class="progress-bar" aria-label="Yaddaş istifadəsi">
+              <div id="storageProgressBar" class="progress-bar-fill" style="width: 0%;"></div>
+            </div>
+            <p class="muted-note" id="storageNote">Hesablanır...</p>
+          </div>
+
+          <div class="card stat-card stat-card-compact">
+            <p class="eyebrow">Ümumi</p>
+            <div class="mini-stats">
+              <div class="mini-stat">
+                <div class="mini-stat-value" id="statStudents">0</div>
+                <div class="mini-stat-label">Tələbə</div>
+              </div>
+              <div class="mini-stat">
+                <div class="mini-stat-value" id="statSubjects">0</div>
+                <div class="mini-stat-label">Fənn</div>
+              </div>
+              <div class="mini-stat">
+                <div class="mini-stat-value" id="statFiles">0</div>
+                <div class="mini-stat-label">Sənəd</div>
+              </div>
+            </div>
+            <div class="stat-actions">
+              <button id="downloadAllZipBtn" class="btn btn-secondary btn-small" type="button">Bütün fənləri ZIP yüklə</button>
+              <button id="deleteAllFilesBtn" class="btn btn-danger-soft btn-small" type="button">Bütün faylları sil</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subjects management -->
+        <div class="card section-card">
+          <div class="section-card-head">
+            <div>
+              <p class="eyebrow">Fənnlər</p>
+              <h2 class="section-title">Fənnlərin idarəsi</h2>
+              <p class="section-desc">Fənn əlavə edin, adını dəyişin və ya silin. Fənnə klikləyərək yükləmə statusuna baxın.</p>
+            </div>
+          </div>
+          <form id="addSubjectForm" class="inline-form" novalidate>
+            <label class="field field-grow">
+              <span class="label">Yeni fənn adı</span>
+              <input id="newSubjectName" class="input" type="text" placeholder="Məs: Mülki müdafiə" required />
+            </label>
+            <button class="btn btn-primary" type="submit">Fənn əlavə et</button>
+          </form>
+          <div id="subjectsAdminList" class="subjects-admin-list">
+            <!-- Rendered by JS -->
+          </div>
+          <div id="subjectsAdminEmpty" class="empty-inline hidden">Hələ fənn yoxdur.</div>
+        </div>
+
+        <!-- Subject report -->
+        <div class="card section-card" id="subjectReportCard">
+          <div class="section-card-head report-head">
+            <div>
+              <p class="eyebrow">Sənəd statusu</p>
+              <h2 class="section-title" id="reportTitle">Fənn seçin</h2>
+              <p class="section-desc" id="reportSubtitle">Yuxarıdakı siyahıdan bir fənn seçin. Hər tələbənin yükləmə statusu burada görünəcək.</p>
+            </div>
+            <div class="report-actions hidden" id="reportActions">
+              <button id="downloadSubjectZipBtn" class="btn btn-secondary btn-small" type="button">Fənni ZIP yüklə</button>
+              <button id="deleteSubjectFilesBtn" class="btn btn-danger-soft btn-small" type="button">Fənnin fayllarını sil</button>
+            </div>
+          </div>
+          <div id="reportSummary" class="report-summary hidden"></div>
+          <div class="table-wrap">
+            <table class="data-table" id="reportTable">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Tələbə</th>
+                  <th>Status</th>
+                  <th>Word</th>
+                  <th>Slayd</th>
+                </tr>
+              </thead>
+              <tbody id="reportTableBody">
+                <tr><td colspan="5" class="table-empty">Fənn seçilməyib.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Whitelist / Students -->
+        <div class="card section-card">
+          <div class="section-card-head">
+            <div>
+              <p class="eyebrow">Ağ siyahı</p>
+              <h2 class="section-title">Tələbələrin idarəsi</h2>
+              <p class="section-desc">Yalnız bu siyahıdakı tələbələr sistemə daxil ola bilər. FİN kod bazada hash şəklində saxlanır. Ulduzlanan tələbələr qorunur və toplu silinmədən çıxarılmır.</p>
+            </div>
+            <div class="report-actions">
+              <button id="deleteUnstarredBtn" class="btn btn-danger-soft btn-small" type="button">Ulduzlanmamışları sil</button>
+              <span class="muted-note" id="studentCountNote"></span>
+            </div>
+          </div>
+
+          <div class="whitelist-grid">
+            <div class="whitelist-block">
+              <h3 class="block-title">Tək tələbə əlavə et</h3>
+              <form id="addStudentForm" class="form" novalidate>
+                <label class="field">
+                  <span class="label">Ad</span>
+                  <input id="stuFirstName" class="input" type="text" placeholder="Ad" required />
+                </label>
+                <label class="field">
+                  <span class="label">Soyad</span>
+                  <input id="stuLastName" class="input" type="text" placeholder="Soyad" required />
+                </label>
+                <label class="field">
+                  <span class="label">FİN kod</span>
+                  <input id="stuFin" class="input" type="text" placeholder="FİN kod" required />
+                </label>
+                <label class="checkbox-line">
+                  <input id="stuStarred" type="checkbox" />
+                  <span>Ulduzlu əlavə et (qorunsun)</span>
+                </label>
+                <button class="btn btn-primary" type="submit">Əlavə et</button>
+              </form>
+            </div>
+
+            <div class="whitelist-block">
+              <h3 class="block-title">Toplu əlavə et</h3>
+              <p class="help-text">Hər sətirdə bir tələbə: <code>Ad Soyad FİN</code>. Ulduzlamaq üçün sətrin əvvəlinə <code>*</code> qoyun: <code>* Ad Soyad FİN</code></p>
+              <form id="bulkStudentForm" class="form" novalidate>
+                <label class="field">
+                  <span class="label">Siyahı</span>
+                  <textarea id="bulkStudentsInput" class="input textarea" rows="8" placeholder="Aysel Məmmədova ABC1234&#10;* Elvin Əliyev DEF5678"></textarea>
+                </label>
+                <button class="btn btn-secondary" type="submit">Siyahını əlavə et</button>
+              </form>
+              <div id="bulkResult" class="muted-note"></div>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Ad</th>
+                  <th>Soyad</th>
+                  <th>Ulduz</th>
+                  <th>Əlavə olunma tarixi</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="studentsTableBody">
+                <tr><td colspan="6" class="table-empty">Yüklənir...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <span>© <span id="year"></span> Universitet yükləmə portalı</span>
+        <span class="footer-muted">Admin panel</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+  <script src="/admin.js"></script>
+</body>
+</html>
