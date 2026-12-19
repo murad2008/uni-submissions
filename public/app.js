@@ -348,7 +348,7 @@
     if (type === 'word') {
       const allowed = ['.doc', '.docx'];
       if (!allowed.includes(ext)) return 'Word faylı yalnız .doc və ya .docx formatında ola bilər.';
-      if (file.size > 0.5 * 1024 * 1024) return 'Word faylı maksimum 0.5 MB ola bilər.';
+      if (file.size > 1 * 1024 * 1024) return 'Word faylı maksimum 1 MB ola bilər.';
     } else {
       const allowed = ['.ppt', '.pptx', '.pdf'];
       if (!allowed.includes(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
