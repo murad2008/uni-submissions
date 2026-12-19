@@ -37,8 +37,8 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || 'submissions';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
-const MAX_WORD_BYTES = 5 * 1024 * 1024;   // 5 MB
-const MAX_SLIDE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_WORD_BYTES = 0.5 * 1024 * 1024;  // 0.5 MB
+const MAX_SLIDE_BYTES = 20 * 1024 * 1024;  // 20 MB
 const TOTAL_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB (display/quota)
 
 const WORD_EXT = new Set(['.doc', '.docx']);
@@ -367,10 +367,10 @@ function validateUploadMeta(fileType, file) {
   const ext = getExt(file.originalname);
   if (fileType === 'word') {
     if (!WORD_EXT.has(ext)) return 'Word faylД± yalnД±z .doc vЙ™ ya .docx formatД±nda ola bilЙ™r.';
-    if (file.size > MAX_WORD_BYTES) return 'Word faylД± maksimum 5 MB ola bilЙ™r.';
+    if (file.size > MAX_WORD_BYTES) return 'Word faylı maksimum 0.5 MB ola bilər.';
   } else if (fileType === 'slide') {
-    if (!SLIDE_EXT.has(ext)) return 'Slayd yalnД±z .ppt, .pptx vЙ™ ya .pdf formatД±nda ola bilЙ™r.';
-    if (file.size > MAX_SLIDE_BYTES) return 'Slayd faylД± maksimum 15 MB ola bilЙ™r.';
+    if (!SLIDE_EXT.has(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
+    if (file.size > MAX_SLIDE_BYTES) return 'Slayd faylı maksimum 20 MB ola bilər.';
   } else {
     return 'fileType yanlД±ЕџdД±r (word vЙ™ ya slide olmalД±dД±r).';
   }
@@ -1097,7 +1097,7 @@ app.get('/api/admin/download-all-zip', requireAdmin, async (req, res) => {
 // ---------- Multer / general error handler ----------
 app.use((err, req, res, next) => {
   if (err && err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(400).json({ error: 'Fayl çox böyükdür. Maksimum ölçü: Word 5 MB, Slayd 15 MB.' });
+    return res.status(400).json({ error: 'Fayl çox böyükdür. Maksimum ölçü: Word 0.5 MB, Slayd 20 MB.' });
   }
   if (err) {
     console.error('Server xətası:', err);

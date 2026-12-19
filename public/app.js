@@ -348,11 +348,11 @@
     if (type === 'word') {
       const allowed = ['.doc', '.docx'];
       if (!allowed.includes(ext)) return 'Word faylı yalnız .doc və ya .docx formatında ola bilər.';
-      if (file.size > 5 * 1024 * 1024) return 'Word faylı maksimum 5 MB ola bilər.';
+      if (file.size > 0.5 * 1024 * 1024) return 'Word faylı maksimum 0.5 MB ola bilər.';
     } else {
       const allowed = ['.ppt', '.pptx', '.pdf'];
       if (!allowed.includes(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
-      if (file.size > 15 * 1024 * 1024) return 'Slayd faylı maksimum 15 MB ola bilər.';
+      if (file.size > 20 * 1024 * 1024) return 'Slayd faylı maksimum 20 MB ola bilər.';
     }
     return null;
   }
