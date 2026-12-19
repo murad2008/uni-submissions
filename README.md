@@ -122,6 +122,24 @@ Brauzerdə açın:
    - (`PORT` Render tərəfindən avtomatik verilir; server onu oxuyur)
 6. Deploy edin.
 
+### Dəyişiklikdən sonra Render-i yeniləmək
+
+Kod dəyişdirildikdən sonra Render avtomatik yenilənmir (Auto Deploy açıq deyilsə):
+
+```bash
+npm test          # qısa yoxlama (Azərbaycan hərfləri, storage açarı, ZIP başlığı)
+git add .
+git commit -m "Fix Azerbaijani filenames"
+git push origin master
+```
+
+Sonra Render Dashboard → xidmətiniz → **Manual Deploy → Deploy latest commit**
+(və ya **Settings → Build & Deploy → Auto Deploy** açıqdırsa, push kifayətdir).
+Deploy bitdikdən sonra `https://<service>.onrender.com/api/health` açılmalı və
+`{"ok":true}` qaytarmalıdır. Brauzerdə səhifəni `Ctrl+Shift+R` ilə yeniləyin
+(statik fayllar cache-də qala bilər). Köhnə sessiya token-i localStorage-də
+saxlanılır, yenidən giriş tələb olunmur.
+
 ## 4) İstifadə qaydası
 
 ### Admin

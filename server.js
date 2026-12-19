@@ -77,50 +77,43 @@ function validText(value, max = 200) {
   return s.length > 0 && s.length <= max ? s : null;
 }
 
-// Busboy (multer 1.x) decodes multipart filenames as latin1 by default.
-// Browsers/phones send UTF-8, so Azərbaycan hərfləri break into mojibake
-// ("mÃ¼asir" -> "mã¼asir") and Supabase Storage rejects the object key.
-const CP1252_HIGH = {
-  0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
-  0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160,
-  0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019,
-  0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
-  0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153,
-  0x9e: 0x017e, 0x9f: 0x0178,
-};
-const CP1252_REVERSE = new Map(
-  Object.entries(CP1252_HIGH).map(([byte, cp]) => [cp, Number(byte)])
-);
-
-function cp1252ToBuffer(str) {
-  const bytes = [];
-  for (const ch of str) {
-    const cp = ch.codePointAt(0);
-    const mapped = CP1252_REVERSE.get(cp);
-    if (mapped !== undefined) {
-      bytes.push(mapped);
-    } else if (cp <= 0xff) {
-      bytes.push(cp);
-    } else {
-      return null;
-    }
-  }
-  return Buffer.from(bytes);
-}
-
+// Busboy 0.x (used by multer 1.x) decodes multipart filename bytes as latin1,
+// while browsers send UTF-8. "tapşırıq.docx" therefore arrives as
+// "tapÅŸÄ±rÄ±q.docx". Convert the latin1 code points back to bytes and decode
+// them as UTF-8 so both the stored name and the storage key are correct.
 function fixFilenameEncoding(name) {
   const raw = String(name || '');
-  if (/^[\x20-\x7e]*$/.test(raw)) return raw;        // already ASCII
-  if (!/[ÃãÂâÉéÐðÑñ]/u.test(raw)) return raw;        // no typical mojibake marker
-  const buf = cp1252ToBuffer(raw);
-  if (!buf) return raw;
-  const decoded = buf.toString('utf8');
-  return decoded.includes('\uFFFD') ? raw : decoded;
+  if (!raw) return raw;
+
+  // Code points above U+00FF mean the value is already proper UTF-8.
+  let latin1Only = true;
+  for (const ch of raw) {
+    if (ch.codePointAt(0) > 0xff) {
+      latin1Only = false;
+      break;
+    }
+  }
+  if (!latin1Only) return raw;
+
+  const decoded = Buffer.from(Array.from(raw, (ch) => ch.codePointAt(0))).toString('utf8');
+  // Only accept clean round-trips. Genuine latin1 names (e.g. "café")
+  // decode with U+FFFD or control chars, so we keep them unchanged.
+  if (decoded === raw || decoded.includes('\uFFFD') || /[\u0000-\u001f\u007f-\u009f]/u.test(decoded)) {
+    return raw;
+  }
+  return decoded;
 }
 
-// Storage object keys stay plain ASCII — Supabase rejects exotic characters.
+const AZ_TRANSLIT = {
+  ə: 'e', Ə: 'E', ı: 'i', İ: 'I', ş: 's', Ş: 'S',
+  ğ: 'g', Ğ: 'G', ö: 'o', Ö: 'O', ü: 'u', Ü: 'U', ç: 'c', Ç: 'C',
+};
+
+// Storage object keys and header filenames stay plain ASCII: Supabase rejects
+// exotic characters and Node rejects non-latin1 header values (ERR_INVALID_CHAR).
 function storageSafeName(name) {
   return String(name || '')
+    .replace(/[əƏıİşŞğĞöÖüÜçÇ]/g, (ch) => AZ_TRANSLIT[ch])
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\x20-\x7e]/g, '')
@@ -131,11 +124,22 @@ function storageSafeName(name) {
 }
 
 function safeFileName(name) {
-  // Keep extension, sanitize base into an ASCII-only storage key
-  const ext = getExt(name);
-  const base = path.basename(name, ext);
-  const cleanBase = storageSafeName(base) || 'file';
-  return cleanBase + ext.toLowerCase();
+  const fixed = fixFilenameEncoding(name);
+  const dot = fixed.lastIndexOf('.');
+  let ext = dot >= 0 ? fixed.slice(dot).toLowerCase() : '';
+  if (!/^\.[a-z0-9]{1,10}$/.test(ext)) ext = '';
+  const base = dot >= 0 ? fixed.slice(0, dot) : fixed;
+  const cleanBase = storageSafeName(path.basename(base)) || 'file';
+  return cleanBase + ext;
+}
+
+// RFC 6266: ASCII fallback + UTF-8 encoded display filename.
+function contentDisposition(displayName) {
+  const name = String(displayName || 'download');
+  const ascii = storageSafeName(path.basename(name)) || 'download';
+  const encoded = encodeURIComponent(name)
+    .replace(/['()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 // ---------- Signed student session tokens ----------
@@ -698,7 +702,10 @@ app.get('/api/my/submissions', requireStudentAuth, async (req, res) => {
        ORDER BY file_type ASC`,
       [req.studentId, subjectId]
     );
-    res.json({ submissions: rows });
+    // Repair names saved by older versions with broken multipart encoding.
+    res.json({
+      submissions: rows.map((r) => ({ ...r, original_name: fixFilenameEncoding(r.original_name) })),
+    });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -845,6 +852,8 @@ app.get('/api/admin/subjects/:id/report', requireAdmin, async (req, res) => {
 
     const filesByStudent = new Map();
     for (const f of filesRes.rows) {
+      // Repair names saved by older versions with broken multipart encoding.
+      f.original_name = fixFilenameEncoding(f.original_name);
       if (!filesByStudent.has(f.student_id)) filesByStudent.set(f.student_id, []);
       filesByStudent.get(f.student_id).push(f);
     }
@@ -967,9 +976,9 @@ async function streamSubjectZip(subjectId, res) {
     [subjectId]
   );
 
-  const zipName = `${sanitizeName(subject.name) || 'fenn'}.zip`;
+  const zipName = `${subject.name || 'fenn'}.zip`;
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
+  res.setHeader('Content-Disposition', contentDisposition(zipName));
 
   const archive = archiver('zip', { zlib: { level: 9 } });
   archive.on('warning', (err) => console.warn('ZIP warning:', err));
@@ -1010,7 +1019,7 @@ async function streamSubjectZip(subjectId, res) {
 async function streamAllZip(res) {
   const { rows: subjects } = await db(`SELECT id, name FROM subjects ORDER BY name ASC`);
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="butun_fennler.zip"`);
+  res.setHeader('Content-Disposition', contentDisposition('butun_fennler.zip'));
 
   const archive = archiver('zip', { zlib: { level: 9 } });
   archive.on('warning', (err) => console.warn('ZIP warning:', err));
@@ -1130,10 +1139,19 @@ async function start() {
   });
 }
 
-start().catch((e) => {
-  console.error('Server baЕџlaya bilmЙ™di:', e);
-  process.exit(1);
-});
+module.exports = {
+  fixFilenameEncoding,
+  storageSafeName,
+  safeFileName,
+  contentDisposition,
+};
+
+if (require.main === module) {
+  start().catch((e) => {
+    console.error('Server baЕџlaya bilmЙ™di:', e);
+    process.exit(1);
+  });
+}
 
 
 
