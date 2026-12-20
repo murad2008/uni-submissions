@@ -171,7 +171,7 @@ saxlanılır, yenidən giriş tələb olunmur.
 - `SUPABASE_SERVICE_ROLE_KEY` yalnız serverdə saxlanılmalıdır.
 - FİN kodlar bazada bcrypt hash kimi saxlanılır.
 - Fayllar Supabase Storage-də private bucket-də saxlanılır; admin endirmələri signed URL ilə verilir.
-- Tələbə sessiyaları **HMAC ilə imzalanmış, vaxtı bitən token** ilə işləyir; çılpaq UUID kifayət etmir.
+- Tələbə sessiyaları **HMAC ilə imzalanmış, 30 gün keçərli token** ilə işləyir; çılpaq UUID kifayət etmir.
 - Giriş və admin şifrəsi üçün **rate-limit** var: eyni IP / identitet üçün 15 dəqiqədə 5 uğursuz cəhddən sonra `429` qaytarılır.
 - Bütün SQL sorğuları **parametrli** (`$1`, `$2`, ...) yazılıb; müştəri dəyərləri SQL mətninə birləşdirilmir. `:id` parametrləri UUID ilə yoxlanılır, uzunluq limitləri tətbiq olunur.
 
