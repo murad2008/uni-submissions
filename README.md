@@ -8,7 +8,7 @@ Universitet üçün sadə, təmiz və pulsuz (Render + Supabase) full-stack veb 
 - **Ulduz sistemi:** Admin tələbələri ulduzlayaraq qoruya bilər. “Ulduzlanmamışları sil” düyməsi yalnız ulduzlanmamış tələbələri (və onların fayllarını) silir; ulduzlananlar qalır. Toplu əlavədə sətir əvvəlinə `*` qoymaq olar.
 - **FİN təhlükəsizliyi:** FİN kod bazada açıq saxlanılmır, `bcryptjs` ilə hash edilir.
 - **Fənnlər:** Admin fənn yarada, adı dəyişə və silə bilir.
-- **Yükləmə:** Hər tələbə hər fənn üçün 1 Word (`.doc/.docx`, maks. 1 MB) və 1 Slayd (`.ppt/.pptx/.pdf`, maks. 20 MB) yükləyə bilir.
+- **Yükləmə:** Hər tələbə hər fənn üçün 1 Word sənədi (`.doc/.docx/.pdf`, maks. 1 MB) və 1 Slayd (`.ppt/.pptx/.pdf`, maks. 20 MB) yükləyə bilir.
 - **Əvəzləmə/Silmə:** Tələbə öz faylını yenisi ilə əvəz edə və ya silə bilər (köhnə fayl Storage-dən silinir).
 - **Admin panel:**
   - Yaddaş göstəricisi: istifadə olunan / qalıq (1 GB limitə görə)
@@ -161,7 +161,7 @@ saxlanılır, yenidən giriş tələb olunmur.
 ## Qeydlər və məhdudiyyətlər
 
 - Supabase pulsuz planında Storage limiti (mənbəyə görə) təxminən 1 GB-dir. Admin paneldəki sayğac bu limitə görə göstərilir.
-- Fayl ölçüsü limitləri: Word maksimum 1 MB, Slayd maksimum 20 MB.
+- Fayl ölçüsü limitləri: Word sahəsi maksimum 1 MB, Slayd sahəsi maksimum 20 MB. Hər iki sahədə `.pdf` qəbul edilir.
 - Bu layihə kiçik universitet istifadəsi üçün sadə həll kimi nəzərdə tutulub.
 - Render pulsuz planında servis müəyyən fəaliyyətsizlikdən sonra "sleep" ola bilər (ilk sorğu bir az gecikə bilər).
 
