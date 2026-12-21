@@ -348,11 +348,9 @@
     if (type === 'word') {
       const allowed = ['.doc', '.docx', '.pdf'];
       if (!allowed.includes(ext)) return 'Word sahəsinə yalnız .doc, .docx və ya .pdf formatında fayl yükləyə bilərsiniz.';
-      if (file.size > 1 * 1024 * 1024) return 'Word faylı maksimum 1 MB ola bilər.';
     } else {
       const allowed = ['.ppt', '.pptx', '.pdf'];
       if (!allowed.includes(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
-      if (file.size > 20 * 1024 * 1024) return 'Slayd faylı maksimum 20 MB ola bilər.';
     }
     return null;
   }

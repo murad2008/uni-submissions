@@ -37,8 +37,6 @@ const R2_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID || '';
 const R2_SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY || '';
 const R2_BUCKET_NAME = process.env.R2_BUCKET_NAME || 'submissions';
 
-const MAX_WORD_BYTES = 1 * 1024 * 1024;    // 1 MB
-const MAX_SLIDE_BYTES = 20 * 1024 * 1024;  // 20 MB
 const TOTAL_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 const UPLOAD_FREEZE_REMAINING_BYTES = 100 * 1024 * 1024; // limitə 100 MB qaldıqda yükləmə dayanır
 
@@ -284,10 +282,9 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-// Multer memory storage (we upload buffer directly to Supabase)
+// Multer memory storage (we upload buffer directly to R2). No per-file size cap.
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_SLIDE_BYTES }, // hard upper bound; per-type checked below
 });
 
 // ---------- Helpers ----------
@@ -362,13 +359,11 @@ async function getOwnedSubmission(submissionId, studentId) {
 function validateUploadMeta(fileType, file) {
   const ext = getExt(file.originalname);
   if (fileType === 'word') {
-    if (!WORD_EXT.has(ext)) return 'Word sah?sin? yaln?z .doc, .docx v? ya .pdf format?nda fayl yukl?y? bil?rsiniz.';
-    if (file.size > MAX_WORD_BYTES) return 'Word fayl? maksimum 1 MB ola bil?r.';
+    if (!WORD_EXT.has(ext)) return 'Word sahəsinə yalnız .doc, .docx və ya .pdf formatında fayl yükləyə bilərsiniz.';
   } else if (fileType === 'slide') {
-    if (!SLIDE_EXT.has(ext)) return 'Slayd yaln?z .ppt, .pptx v? ya .pdf format?nda ola bil?r.';
-    if (file.size > MAX_SLIDE_BYTES) return 'Slayd fayl? maksimum 20 MB ola bil?r.';
+    if (!SLIDE_EXT.has(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
   } else {
-    return 'fileType yanl?sd?r (word v? ya slide olmal?d?r).';
+    return 'fileType yanlışdır (word və ya slide olmalıdır).';
   }
   return null;
 }
@@ -1130,7 +1125,7 @@ app.get('/api/admin/download-all-zip', requireAdmin, async (req, res) => {
 // ---------- Multer / general error handler ----------
 app.use((err, req, res, next) => {
   if (err && err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(400).json({ error: 'Fayl cox boyukdur. Maksimum olcu: Word sah?si 1 MB, Slayd sah?si 20 MB.' });
+    return res.status(400).json({ error: 'Fayl çox böyükdür.' });
   }
   if (err) {
     console.error('Server x?tas?:', err);
