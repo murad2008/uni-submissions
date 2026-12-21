@@ -160,7 +160,7 @@ saxlanılır, yenidən giriş tələb olunmur.
 
 ## Qeydlər və məhdudiyyətlər
 
-- Supabase pulsuz planında Storage limiti (mənbəyə görə) təxminən 1 GB-dir. Admin paneldəki sayğac bu limitə görə göstərilir.
+- Yaddaş limiti 10 GB olaraq konfiqurasiya edilib. Limitə 100 MB və ya daha az qaldıqda yükləmə sistemi dayandırılır (server tərəfdə bloklanır). Admin paneldəki sayğac bu limitə görə göstərilir.
 - Fayl ölçüsü limitləri: Word sahəsi maksimum 1 MB, Slayd sahəsi maksimum 20 MB. Hər iki sahədə `.pdf` qəbul edilir.
 - Bu layihə kiçik universitet istifadəsi üçün sadə həll kimi nəzərdə tutulub.
 - Render pulsuz planında servis müəyyən fəaliyyətsizlikdən sonra "sleep" ola bilər (ilk sorğu bir az gecikə bilər).

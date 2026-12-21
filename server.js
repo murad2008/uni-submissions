@@ -39,7 +39,8 @@ const R2_BUCKET_NAME = process.env.R2_BUCKET_NAME || 'submissions';
 
 const MAX_WORD_BYTES = 1 * 1024 * 1024;    // 1 MB
 const MAX_SLIDE_BYTES = 20 * 1024 * 1024;  // 20 MB
-const TOTAL_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB (display/quota)
+const TOTAL_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+const UPLOAD_FREEZE_REMAINING_BYTES = 100 * 1024 * 1024; // limitə 100 MB qaldıqda yükləmə dayanır
 
 const WORD_EXT = new Set(['.doc', '.docx', '.pdf']);
 const SLIDE_EXT = new Set(['.ppt', '.pptx', '.pdf']);
@@ -755,9 +756,22 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
 
     // If replacing, delete old storage object first
     const existing = await db(
-      `SELECT id, storage_path FROM submissions WHERE student_id = $1 AND subject_id = $2 AND file_type = $3`,
+      `SELECT id, storage_path, file_size FROM submissions WHERE student_id = $1 AND subject_id = $2 AND file_type = $3`,
       [req.studentId, subjectId, fileType]
     );
+
+    // Storage limit: freeze uploads when <= 100 MB remains before the limit
+    const usedRes = await db(`SELECT COALESCE(SUM(file_size),0)::bigint AS bytes FROM submissions`);
+    const usedBytes = Number(usedRes.rows[0]?.bytes || 0);
+    const remainingBytes = Math.max(0, TOTAL_QUOTA_BYTES - usedBytes);
+    const existingSize = existing.rows[0] ? Number(existing.rows[0].file_size || 0) : 0;
+    const projectedRemaining = TOTAL_QUOTA_BYTES - (usedBytes - existingSize + file.size);
+    if (remainingBytes <= UPLOAD_FREEZE_REMAINING_BYTES) {
+      return res.status(403).json({ error: 'Yaddaş limitinə 100 MB və ya daha az yer qalıb. Yükləmə sistemi müvəqqəti dayandırılıb.' });
+    }
+    if (projectedRemaining < 0) {
+      return res.status(403).json({ error: 'Yaddaş limiti doludur. Fayl yüklənə bilmədi.' });
+    }
 
     const safeOriginal = safeFileName(file.originalname);
     const storagePath = `${subjectId}/${req.studentId}/${fileType}/${Date.now()}_${safeOriginal}`;

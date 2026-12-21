@@ -203,14 +203,19 @@
   async function loadStats() {
     try {
       const data = await api('/api/admin/stats');
-      const usedMB = (Number(data.usedBytes || 0) / (1024 * 1024));
-      const quotaMB = (Number(data.quotaBytes || 0) / (1024 * 1024));
-      const remainingMB = (Number(data.remainingBytes || 0) / (1024 * 1024));
-      const pct = quotaMB > 0 ? Math.min(100, (usedMB / quotaMB) * 100) : 0;
+      const usedBytes = Number(data.usedBytes || 0);
+      const quotaBytes = Number(data.quotaBytes || 0);
+      const remainingBytes = Number(data.remainingBytes || 0);
+      const pct = quotaBytes > 0 ? Math.min(100, (usedBytes / quotaBytes) * 100) : 0;
+      const fmtSize = (bytes) => {
+        const mb = bytes / (1024 * 1024);
+        if (mb >= 1024) return (mb / 1024).toFixed(2) + ' GB';
+        return mb.toFixed(2) + ' MB';
+      };
 
-      usedStorageText.textContent = `${usedMB.toFixed(2)} MB`;
-      quotaStorageText.textContent = `${quotaMB.toFixed(0)} MB`;
-      remainingStorageText.textContent = `${remainingMB.toFixed(2)} MB`;
+      usedStorageText.textContent = fmtSize(usedBytes);
+      quotaStorageText.textContent = fmtSize(quotaBytes);
+      remainingStorageText.textContent = fmtSize(remainingBytes);
       storagePercentBadge.textContent = `${pct.toFixed(1)}%`;
       storageProgressBar.style.width = `${pct}%`;
       storageProgressBar.classList.toggle('warn', pct >= 70 && pct < 90);
