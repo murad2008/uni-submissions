@@ -1,8 +1,8 @@
-﻿/**
+/**
  * Uni Submissions - Express server
  * - Serves static frontend from /public
  * - JSON API for students, subjects, submissions
- * - Files are stored ONLY in Supabase Storage (no local disk storage)
+ * - Files are stored ONLY in Cloudflare R2 (S3-compatible, no local disk storage)
  * - PostgreSQL (Supabase) is used for metadata
  */
 require('dotenv').config();
@@ -14,28 +14,28 @@ const multer = require('multer');
 const bcrypt = require('bcryptjs');
 const archiver = require('archiver');
 const { Pool } = require('pg');
-const { createClient } = require('@supabase/supabase-js');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectsCommand, HeadBucketCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Render/Proxy arxasında req.ip-nin düzgün olması üçün
+// Render/Proxy arxas?nda req.ip-nin duzgun olmas? ucun
 app.set('trust proxy', 1);
 
 // ---------- Config ----------
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 // Signed student sessions. In production this MUST come from .env / Render env vars.
 let SESSION_SECRET = process.env.SESSION_SECRET || '';
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 gün
-// Normalize: users sometimes paste the Data API URL (.../rest/v1) instead of project URL
-const SUPABASE_URL = (process.env.SUPABASE_URL || '')
-  .trim()
-  .replace(/\/+$/, '')
-  .replace(/\/rest\/v1\/?$/i, '');
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || 'submissions';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 gun
 const DATABASE_URL = process.env.DATABASE_URL || '';
+
+// Cloudflare R2 (S3-compatible) storage
+const R2_ENDPOINT = (process.env.R2_ENDPOINT || '').trim().replace(/\/+$/, '');
+const R2_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID || '';
+const R2_SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY || '';
+const R2_BUCKET_NAME = process.env.R2_BUCKET_NAME || 'submissions';
 
 const MAX_WORD_BYTES = 1 * 1024 * 1024;    // 1 MB
 const MAX_SLIDE_BYTES = 20 * 1024 * 1024;  // 20 MB
@@ -66,8 +66,8 @@ function normalizeFin(str) {
   return String(str || '').trim().toLowerCase();
 }
 
-// Müştəridən gələn ID-lər yalnız UUID olmalıdır. Bu, DB-yə düşməzdən
-// əvvəl yanlış/şübhəli dəyərləri kəsir (SQL parametrləşdirmə ilə birlikdə).
+// Must?rid?n g?l?n ID-l?r yaln?z UUID olmal?d?r. Bu, DB-y? dusm?zd?n
+// ?vv?l yanl?s/subh?li d?y?rl?ri k?sir (SQL parametrl?sdirm? il? birlikd?).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isUuid(value) {
   return UUID_RE.test(String(value || ''));
@@ -78,8 +78,8 @@ function validText(value, max = 200) {
 }
 
 // Busboy 0.x (used by multer 1.x) decodes multipart filename bytes as latin1,
-// while browsers send UTF-8. "tapşırıq.docx" therefore arrives as
-// "tapÅŸÄ±rÄ±q.docx". Convert the latin1 code points back to bytes and decode
+// while browsers send UTF-8. "taps?r?q.docx" therefore arrives as
+// "tapAYA�rA�q.docx". Convert the latin1 code points back to bytes and decode
 // them as UTF-8 so both the stored name and the storage key are correct.
 function fixFilenameEncoding(name) {
   const raw = String(name || '');
@@ -96,7 +96,7 @@ function fixFilenameEncoding(name) {
   if (!latin1Only) return raw;
 
   const decoded = Buffer.from(Array.from(raw, (ch) => ch.codePointAt(0))).toString('utf8');
-  // Only accept clean round-trips. Genuine latin1 names (e.g. "café")
+  // Only accept clean round-trips. Genuine latin1 names (e.g. "cafe")
   // decode with U+FFFD or control chars, so we keep them unchanged.
   if (decoded === raw || decoded.includes('\uFFFD') || /[\u0000-\u001f\u007f-\u009f]/u.test(decoded)) {
     return raw;
@@ -105,15 +105,15 @@ function fixFilenameEncoding(name) {
 }
 
 const AZ_TRANSLIT = {
-  ə: 'e', Ə: 'E', ı: 'i', İ: 'I', ş: 's', Ş: 'S',
-  ğ: 'g', Ğ: 'G', ö: 'o', Ö: 'O', ü: 'u', Ü: 'U', ç: 'c', Ç: 'C',
+  'ə': 'e', 'Ə': 'E', 'ı': 'i', 'İ': 'I', 'ş': 's', 'Ş': 'S',
+  'ğ': 'g', 'Ğ': 'G', 'ö': 'o', 'Ö': 'O', 'ü': 'u', 'Ü': 'U', 'ç': 'c', 'Ç': 'C',
 };
 
 // Storage object keys and header filenames stay plain ASCII: Supabase rejects
 // exotic characters and Node rejects non-latin1 header values (ERR_INVALID_CHAR).
 function storageSafeName(name) {
-  return String(name || '')
-    .replace(/[əƏıİşŞğĞöÖüÜçÇ]/g, (ch) => AZ_TRANSLIT[ch])
+  const replaced = Array.from(String(name || ''), (ch) => AZ_TRANSLIT[ch] || ch).join('');
+  return replaced
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\x20-\x7e]/g, '')
@@ -210,7 +210,7 @@ function loginLimiter(type, identityFn, maxIdentity, maxIp) {
     });
     if (retry > 0) {
       res.set('Retry-After', String(retry));
-      return res.status(429).json({ error: `Çox sayda uğursuz cəhd. ${retry} saniyə sonra yenidən cəhd edin.` });
+      return res.status(429).json({ error: `Cox sayda ugursuz c?hd. ${retry} saniy? sonra yenid?n c?hd edin.` });
     }
 
     req.rateState = { keys, entries, maxima, now };
@@ -248,8 +248,16 @@ const pool = DATABASE_URL
     })
   : null;
 
-const supabase = (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY)
-  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+const r2 = (R2_ENDPOINT && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY)
+  ? new S3Client({
+      region: 'auto',
+      endpoint: R2_ENDPOINT,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: R2_ACCESS_KEY_ID,
+        secretAccessKey: R2_SECRET_ACCESS_KEY,
+      },
+    })
   : null;
 
 // ---------- Middleware ----------
@@ -257,9 +265,9 @@ app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Bütün /:id parametrleri üçün UUID yoxlaması (SQL injection tokenizer-ə belə düşməz)
+// Butun /:id parametrleri ucun UUID yoxlamas? (SQL injection tokenizer-? bel? dusm?z)
 app.param('id', (req, res, next, value) => {
-  if (!isUuid(value)) return res.status(400).json({ error: 'Yanlış ID formatı.' });
+  if (!isUuid(value)) return res.status(400).json({ error: 'Yanl?s ID format?.' });
   next();
 });
 
@@ -267,10 +275,10 @@ app.param('id', (req, res, next, value) => {
 function requireAdmin(req, res, next) {
   const pass = req.header('x-admin-password');
   if (!ADMIN_PASSWORD) {
-    return res.status(500).json({ error: 'ADMIN_PASSWORD serverdə təyin edilməyib.' });
+    return res.status(500).json({ error: 'ADMIN_PASSWORD serverd? t?yin edilm?yib.' });
   }
   if (!pass || !timingSafeEqualText(pass, ADMIN_PASSWORD)) {
-    return res.status(401).json({ error: 'Admin şifrəsi yanlışdır.' });
+    return res.status(401).json({ error: 'Admin sifr?si yanl?sd?r.' });
   }
   next();
 }
@@ -284,7 +292,7 @@ const upload = multer({
 // ---------- Helpers ----------
 async function db(query, params) {
   if (!pool) {
-    const err = new Error('DATABASE_URL konfiqurasiya edilməyib. Layihə qovluğundakı .env faylını doldurun (Supabase PostgreSQL).');
+    const err = new Error('DATABASE_URL konfiqurasiya edilm?yib. Layih? qovlugundak? .env fayl?n? doldurun (Supabase PostgreSQL).');
     err.status = 503;
     throw err;
   }
@@ -297,25 +305,12 @@ async function db(query, params) {
 }
 
 async function ensureBucketExists() {
-  if (!supabase) { console.warn('Supabase konfiqurasiya edilməyib, bucket yoxlaması ötürüldü.'); return; }
-  // Try to create bucket if missing (idempotent-ish). Requires service role key.
+  if (!r2) { console.warn('R2 konfiqurasiya edilm?yib, bucket yoxlamas? oturuldu.'); return; }
   try {
-    const { data: buckets, error } = await supabase.storage.listBuckets();
-    if (error) {
-      console.warn('Bucket list yoxlanmadı:', error.message);
-      return;
-    }
-    const exists = (buckets || []).some((b) => b.name === SUPABASE_BUCKET);
-    if (!exists) {
-      const { error: cErr } = await supabase.storage.createBucket(SUPABASE_BUCKET, {
-        public: false,
-        fileSizeLimit: MAX_SLIDE_BYTES,
-      });
-      if (cErr) console.warn('Bucket yaradılmadı (əl ilə yaradın):', cErr.message);
-      else console.log(`Bucket yaradıldı: ${SUPABASE_BUCKET}`);
-    }
+    await r2.send(new HeadBucketCommand({ Bucket: R2_BUCKET_NAME }));
+    console.log(`R2 bucket ?lcatand?r: ${R2_BUCKET_NAME}`);
   } catch (e) {
-    console.warn('Bucket yoxlama xətası:', e.message);
+    console.warn(`R2 bucket yoxlanmad? (${R2_BUCKET_NAME}):`, e.message || e);
   }
 }
 
@@ -345,7 +340,7 @@ function requireStudentAuth(req, res, next) {
   const raw = (req.header('x-student-token') || '').replace(/^Bearer\s+/i, '');
   const payload = verifyStudentToken(raw);
   if (!payload || !payload.sub) {
-    return res.status(401).json({ error: 'Tələbə girişi tələb olunur və ya sessiyanın vaxtı bitib.' });
+    return res.status(401).json({ error: 'T?l?b? girisi t?l?b olunur v? ya sessiyan?n vaxt? bitib.' });
   }
   req.studentId = payload.sub;
   next();
@@ -366,51 +361,75 @@ async function getOwnedSubmission(submissionId, studentId) {
 function validateUploadMeta(fileType, file) {
   const ext = getExt(file.originalname);
   if (fileType === 'word') {
-    if (!WORD_EXT.has(ext)) return 'Word sahəsinə yalnız .doc, .docx və ya .pdf formatında fayl yükləyə bilərsiniz.';
-    if (file.size > MAX_WORD_BYTES) return 'Word faylı maksimum 1 MB ola bilər.';
+    if (!WORD_EXT.has(ext)) return 'Word sah?sin? yaln?z .doc, .docx v? ya .pdf format?nda fayl yukl?y? bil?rsiniz.';
+    if (file.size > MAX_WORD_BYTES) return 'Word fayl? maksimum 1 MB ola bil?r.';
   } else if (fileType === 'slide') {
-    if (!SLIDE_EXT.has(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
-    if (file.size > MAX_SLIDE_BYTES) return 'Slayd faylı maksimum 20 MB ola bilər.';
+    if (!SLIDE_EXT.has(ext)) return 'Slayd yaln?z .ppt, .pptx v? ya .pdf format?nda ola bil?r.';
+    if (file.size > MAX_SLIDE_BYTES) return 'Slayd fayl? maksimum 20 MB ola bil?r.';
   } else {
-    return 'fileType yanlışdır (word və ya slide olmalıdır).';
+    return 'fileType yanl?sd?r (word v? ya slide olmal?d?r).';
   }
   return null;
 }
 
 async function storageRemove(paths) {
-  if (!supabase) throw new Error('Supabase Storage konfiqurasiya edilməyib (.env).');
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
   const list = (paths || []).filter(Boolean);
   if (list.length === 0) return;
-  const { error } = await supabase.storage.from(SUPABASE_BUCKET).remove(list);
-  if (error) {
-    // Log but don't hard-fail the DB cleanup; orphaned storage can be reaped later.
-    console.warn('Storage silmə xətası:', error.message, list);
+  // S3 DeleteObjects supports up to 1000 keys per call; chunk defensively.
+  for (let i = 0; i < list.length; i += 1000) {
+    const chunk = list.slice(i, i + 1000);
+    try {
+      const out = await r2.send(new DeleteObjectsCommand({
+        Bucket: R2_BUCKET_NAME,
+        Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
+      }));
+      const errs = out.Errors || [];
+      if (errs.length) console.warn('R2 silm? x?tas?:', errs.map((e) => e.Key));
+    } catch (e) {
+      // Log but don't hard-fail the DB cleanup; orphaned storage can be reaped later.
+      console.warn('R2 silm? x?tas?:', e.message || e, chunk);
+    }
   }
 }
 
 async function storageUpload(storagePath, buffer, mimeType) {
-  if (!supabase) throw new Error('Supabase Storage konfiqurasiya edilməyib (.env).');
-  const { error } = await supabase.storage.from(SUPABASE_BUCKET).upload(storagePath, buffer, {
-    contentType: mimeType || 'application/octet-stream',
-    upsert: false,
-  });
-  if (error) throw new Error('Storage yükləmə xətası: ' + error.message);
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  try {
+    await r2.send(new PutObjectCommand({
+      Bucket: R2_BUCKET_NAME,
+      Key: storagePath,
+      Body: buffer,
+      ContentType: mimeType || 'application/octet-stream',
+    }));
+  } catch (e) {
+    throw new Error('R2 yukl?m? x?tas?: ' + (e.message || e));
+  }
 }
 
 async function storageSignedUrl(storagePath, expiresIn = 60) {
-  if (!supabase) throw new Error('Supabase Storage konfiqurasiya edilməyib (.env).');
-  const { data, error } = await supabase.storage.from(SUPABASE_BUCKET).createSignedUrl(storagePath, expiresIn);
-  if (error) throw new Error('Signed URL xətası: ' + error.message);
-  return data.signedUrl;
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  try {
+    return await getSignedUrl(
+      r2,
+      new GetObjectCommand({ Bucket: R2_BUCKET_NAME, Key: storagePath }),
+      { expiresIn }
+    );
+  } catch (e) {
+    throw new Error('Signed URL x?tas?: ' + (e.message || e));
+  }
 }
 
 async function storageDownload(storagePath) {
-  if (!supabase) throw new Error('Supabase Storage konfiqurasiya edilməyib (.env).');
-  const { data, error } = await supabase.storage.from(SUPABASE_BUCKET).download(storagePath);
-  if (error) throw new Error('Storage download xətası: ' + error.message);
-  // data is a Blob in node 18+; convert to Buffer
-  const arrayBuffer = await data.arrayBuffer();
-  return Buffer.from(arrayBuffer);
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  try {
+    const out = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET_NAME, Key: storagePath }));
+    const chunks = [];
+    for await (const chunk of out.Body) chunks.push(Buffer.from(chunk));
+    return Buffer.concat(chunks);
+  } catch (e) {
+    throw new Error('R2 download x?tas?: ' + (e.message || e));
+  }
 }
 
 // ---------- API: Health / Config ----------
@@ -429,10 +448,10 @@ app.post(
   loginLimiter('admin-login', () => 'admin', 5, 8),
   (req, res) => {
     const { password } = req.body || {};
-    if (!ADMIN_PASSWORD) return res.status(500).json({ error: 'ADMIN_PASSWORD təyin edilməyib.' });
+    if (!ADMIN_PASSWORD) return res.status(500).json({ error: 'ADMIN_PASSWORD t?yin edilm?yib.' });
     if (!password || !timingSafeEqualText(password, ADMIN_PASSWORD)) {
       markFailure(req);
-      return res.status(401).json({ error: 'Şifrə yanlışdır.' });
+      return res.status(401).json({ error: 'Sifr? yanl?sd?r.' });
     }
     markSuccess(req);
     res.json({ ok: true });
@@ -458,13 +477,13 @@ app.post('/api/admin/students', requireAdmin, async (req, res) => {
     const fn = normalizePerson(firstName);
     const ln = normalizePerson(lastName);
     const finNorm = normalizeFin(fin);
-    if (!fn || !ln || !finNorm) return res.status(400).json({ error: 'Ad, soyad və FİN tələb olunur.' });
-    if (fn.length > 100 || ln.length > 100 || finNorm.length > 100) return res.status(400).json({ error: 'Sahələr çox uzundur.' });
-    if (finNorm.length < 5) return res.status(400).json({ error: 'FİN kod çox qısadır.' });
+    if (!fn || !ln || !finNorm) return res.status(400).json({ error: 'Ad, soyad v? FIN t?l?b olunur.' });
+    if (fn.length > 100 || ln.length > 100 || finNorm.length > 100) return res.status(400).json({ error: 'Sah?l?r cox uzundur.' });
+    if (finNorm.length < 5) return res.status(400).json({ error: 'FIN kod cox q?sad?r.' });
 
     // Prevent duplicate (same name + same FIN)
     const existing = await getStudentByIdentity(fn, ln, finNorm);
-    if (existing) return res.status(409).json({ error: 'Bu tələbə artıq mövcuddur.' });
+    if (existing) return res.status(409).json({ error: 'Bu t?l?b? art?q movcuddur.' });
 
     const hash = await bcrypt.hash(finNorm, 10);
     const { rows } = await db(
@@ -493,7 +512,7 @@ app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
         // Expected: FirstName LastName FIN (FIN is last token)
         const parts = line.split(/\s+/);
         if (parts.length < 3) {
-          items.push({ _raw: rawLine, _error: 'Format: Ad Soyad FİN' });
+          items.push({ _raw: rawLine, _error: 'Format: Ad Soyad FIN' });
           continue;
         }
         const fin = parts.pop();
@@ -502,7 +521,7 @@ app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
         items.push({ firstName, lastName, fin, starred: isStarredLine });
       }
     } else {
-      return res.status(400).json({ error: 'students və ya lines göndərin.' });
+      return res.status(400).json({ error: 'students v? ya lines gond?rin.' });
     }
 
     const results = { added: 0, skipped: 0, errors: [] };
@@ -517,7 +536,7 @@ app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
       const finNorm = normalizeFin(it.fin);
       if (!fn || !ln || !finNorm || fn.length > 100 || ln.length > 100 || finNorm.length > 100) {
         results.skipped++;
-        results.errors.push({ line: `${it.firstName || ''} ${it.lastName || ''}`.trim(), error: 'Boş və ya çox uzun sahə' });
+        results.errors.push({ line: `${it.firstName || ''} ${it.lastName || ''}`.trim(), error: 'Bos v? ya cox uzun sah?' });
         continue;
       }
       const existing = await getStudentByIdentity(fn, ln, finNorm);
@@ -546,7 +565,7 @@ app.patch('/api/admin/students/:id/star', requireAdmin, async (req, res) => {
       `UPDATE students SET is_starred = $1 WHERE id = $2 RETURNING id, first_name, last_name, is_starred`,
       [!!starred, req.params.id]
     );
-    if (!rows[0]) return res.status(404).json({ error: 'Täləbə tapılmadı.' });
+    if (!rows[0]) return res.status(404).json({ error: 'Tal?b? tap?lmad?.' });
     res.json({ student: rows[0] });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -614,15 +633,15 @@ app.get('/api/subjects', async (req, res) => {
 app.post('/api/admin/subjects', requireAdmin, async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'Fənn adı tələb olunur.' });
-    if (name.length > 200) return res.status(400).json({ error: 'Fənn adı çox uzundur.' });
+    if (!name) return res.status(400).json({ error: 'F?nn ad? t?l?b olunur.' });
+    if (name.length > 200) return res.status(400).json({ error: 'F?nn ad? cox uzundur.' });
     const { rows } = await db(
       `INSERT INTO subjects (name) VALUES ($1) RETURNING id, name, created_at`,
       [name]
     );
     res.status(201).json({ subject: rows[0] });
   } catch (e) {
-    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda fənn artıq var.' });
+    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda f?nn art?q var.' });
     res.status(500).json({ error: e.message });
   }
 });
@@ -631,16 +650,16 @@ app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const name = String(req.body?.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'Fənn adı tələb olunur.' });
-    if (name.length > 200) return res.status(400).json({ error: 'Fənn adı çox uzundur.' });
+    if (!name) return res.status(400).json({ error: 'F?nn ad? t?l?b olunur.' });
+    if (name.length > 200) return res.status(400).json({ error: 'F?nn ad? cox uzundur.' });
     const { rows } = await db(
       `UPDATE subjects SET name = $1 WHERE id = $2 RETURNING id, name, created_at`,
       [name, id]
     );
-    if (!rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+    if (!rows[0]) return res.status(404).json({ error: 'F?nn tap?lmad?.' });
     res.json({ subject: rows[0] });
   } catch (e) {
-    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda fənn artıq var.' });
+    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda f?nn art?q var.' });
     res.status(500).json({ error: e.message });
   }
 });
@@ -673,7 +692,7 @@ app.post(
       const student = await getStudentByIdentity(firstName, lastName, fin);
       if (!student) {
         markFailure(req);
-        return res.status(401).json({ error: 'Məlumatlar tapılmadı. Ad, soyad və FİN kodu yoxlayın.' });
+        return res.status(401).json({ error: 'M?lumatlar tap?lmad?. Ad, soyad v? FIN kodu yoxlay?n.' });
       }
       markSuccess(req);
       res.json({
@@ -694,7 +713,7 @@ app.post(
 app.get('/api/my/submissions', requireStudentAuth, async (req, res) => {
   try {
     const { subjectId } = req.query;
-    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanl?s subjectId format?.' });
     const { rows } = await db(
       `SELECT id, file_type, original_name, file_size, created_at, updated_at
        FROM submissions
@@ -716,8 +735,8 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
   try {
     const { subjectId, fileType } = req.body || {};
     const file = req.file;
-    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
-    if (!file) return res.status(400).json({ error: 'Fayl seçilməyib.' });
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanl?s subjectId format?.' });
+    if (!file) return res.status(400).json({ error: 'Fayl secilm?yib.' });
 
     // Repair multipart filename encoding before validation / storage key creation
     if (file.originalname) file.originalname = fixFilenameEncoding(file.originalname);
@@ -727,11 +746,11 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
 
     // Verify subject exists
     const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
-    if (!subRes.rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+    if (!subRes.rows[0]) return res.status(404).json({ error: 'F?nn tap?lmad?.' });
 
     // Verify student exists
     const stuRes = await db(`SELECT id, first_name, last_name FROM students WHERE id = $1`, [req.studentId]);
-    if (!stuRes.rows[0]) return res.status(401).json({ error: 'Tələbə tapılmadı. Yenidən daxil olun.' });
+    if (!stuRes.rows[0]) return res.status(401).json({ error: 'T?l?b? tap?lmad?. Yenid?n daxil olun.' });
     const student = stuRes.rows[0];
 
     // If replacing, delete old storage object first
@@ -770,7 +789,7 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
     }
   } catch (e) {
     console.error('Upload error:', e);
-    res.status(500).json({ error: e.message || 'Yükləmə zamanı xəta baş verdi.' });
+    res.status(500).json({ error: e.message || 'Yukl?m? zaman? x?ta bas verdi.' });
   }
 });
 
@@ -778,7 +797,7 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
 app.delete('/api/submissions/:id', requireStudentAuth, async (req, res) => {
   try {
     const sub = await getOwnedSubmission(req.params.id, req.studentId);
-    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
     await storageRemove([sub.storage_path]);
     await db(`DELETE FROM submissions WHERE id = $1`, [sub.id]);
     res.json({ ok: true });
@@ -791,7 +810,7 @@ app.delete('/api/submissions/:id', requireStudentAuth, async (req, res) => {
 app.get('/api/submissions/:id/download', requireStudentAuth, async (req, res) => {
   try {
     const sub = await getOwnedSubmission(req.params.id, req.studentId);
-    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
     const url = await storageSignedUrl(sub.storage_path, 60);
     res.json({ url });
   } catch (e) {
@@ -839,7 +858,7 @@ app.get('/api/admin/subjects/:id/report', requireAdmin, async (req, res) => {
   try {
     const subjectId = req.params.id;
     const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
-    if (!subRes.rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+    if (!subRes.rows[0]) return res.status(404).json({ error: 'F?nn tap?lmad?.' });
 
     const studentsRes = await db(
       `SELECT id, first_name, last_name FROM students ORDER BY last_name ASC, first_name ASC`
@@ -892,7 +911,7 @@ app.get('/api/admin/submissions/:id/download', requireAdmin, async (req, res) =>
   try {
     const { rows } = await db(`SELECT * FROM submissions WHERE id = $1`, [req.params.id]);
     const sub = rows[0];
-    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
     const url = await storageSignedUrl(sub.storage_path, 60);
     res.json({ url });
   } catch (e) {
@@ -905,7 +924,7 @@ app.delete('/api/admin/submissions/:id', requireAdmin, async (req, res) => {
   try {
     const { rows } = await db(`SELECT * FROM submissions WHERE id = $1`, [req.params.id]);
     const sub = rows[0];
-    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
     await storageRemove([sub.storage_path]);
     await db(`DELETE FROM submissions WHERE id = $1`, [sub.id]);
     res.json({ ok: true });
@@ -962,7 +981,7 @@ async function streamSubjectZip(subjectId, res) {
   const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
   const subject = subRes.rows[0];
   if (!subject) {
-    res.status(404).json({ error: 'Fənn tapılmadı.' });
+    res.status(404).json({ error: 'F?nn tap?lmad?.' });
     return;
   }
 
@@ -1005,8 +1024,8 @@ async function streamSubjectZip(subjectId, res) {
         const safeName = safeFileName(f.original_name);
         archive.append(buffer, { name: `${sanitizeName(subject.name)}/${folder}/${safeName}` });
       } catch (e) {
-        console.warn('ZIP fayl ötürüldü:', f.storage_path, e.message);
-        archive.append(`Fayl yüklənə bilmədi: ${f.original_name}\nSəbəb: ${e.message}`, {
+        console.warn('ZIP fayl oturuldu:', f.storage_path, e.message);
+        archive.append(`Fayl yukl?n? bilm?di: ${f.original_name}\nS?b?b: ${e.message}`, {
           name: `${sanitizeName(subject.name)}/${folder}/_XETA.txt`,
         });
       }
@@ -1062,8 +1081,8 @@ async function streamAllZip(res) {
           const safeName = safeFileName(f.original_name);
           archive.append(buffer, { name: `${sanitizeName(subject.name)}/${folder}/${safeName}` });
         } catch (e) {
-          console.warn('ZIP fayl ötürüldü:', f.storage_path, e.message);
-          archive.append(`Fayl yüklənə bilmədi: ${f.original_name}\nSəbəb: ${e.message}`, {
+          console.warn('ZIP fayl oturuldu:', f.storage_path, e.message);
+          archive.append(`Fayl yukl?n? bilm?di: ${f.original_name}\nS?b?b: ${e.message}`, {
             name: `${sanitizeName(subject.name)}/${folder}/_XETA.txt`,
           });
         }
@@ -1097,11 +1116,11 @@ app.get('/api/admin/download-all-zip', requireAdmin, async (req, res) => {
 // ---------- Multer / general error handler ----------
 app.use((err, req, res, next) => {
   if (err && err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(400).json({ error: 'Fayl çox böyükdür. Maksimum ölçü: Word sahəsi 1 MB, Slayd sahəsi 20 MB.' });
+    return res.status(400).json({ error: 'Fayl cox boyukdur. Maksimum olcu: Word sah?si 1 MB, Slayd sah?si 20 MB.' });
   }
   if (err) {
-    console.error('Server xətası:', err);
-    return res.status(500).json({ error: err.message || 'Server xətası baş verdi.' });
+    console.error('Server x?tas?:', err);
+    return res.status(500).json({ error: err.message || 'Server x?tas? bas verdi.' });
   }
   next();
 });
@@ -1116,26 +1135,26 @@ app.get('/', (req, res) => {
 
 // ---------- Start ----------
 async function start() {
-  if (!DATABASE_URL) console.warn('XƏBƏRDARLIQ: DATABASE_URL təyin edilməyib.');
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) console.warn('XƏBƏRDARLIQ: Supabase açarları təyin edilməyib.');
-  if (!ADMIN_PASSWORD) console.warn('XƏBƏRDARLIQ: ADMIN_PASSWORD təyin edilməyib.');
+  if (!DATABASE_URL) console.warn('X?B?RDARLIQ: DATABASE_URL t?yin edilm?yib.');
+  if (!R2_ENDPOINT || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY) console.warn('X?B?RDARLIQ: R2 acarlar? t?yin edilm?yib (R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).');
+  if (!ADMIN_PASSWORD) console.warn('X?B?RDARLIQ: ADMIN_PASSWORD t?yin edilm?yib.');
   if (!SESSION_SECRET) {
     SESSION_SECRET = crypto.randomBytes(32).toString('hex');
-    console.warn('XƏBƏRDARLIQ: SESSION_SECRET təyin edilməyib — müvəqqəti açar istifadə olunur (restart-də sessiyalar duballaşacaq).');
+    console.warn('X?B?RDARLIQ: SESSION_SECRET t?yin edilm?yib � muv?qq?ti acar istifad? olunur (restart-d? sessiyalar duballasacaq).');
   }
 
   // Make sure the star column exists on older databases too (idempotent).
   try {
     await db(`ALTER TABLE students ADD COLUMN IF NOT EXISTS is_starred BOOLEAN NOT NULL DEFAULT FALSE`);
   } catch (e) {
-    console.warn('Ulduz sütunu əlavə edilmədi:', e.message);
+    console.warn('Ulduz sutunu ?lav? edilm?di:', e.message);
   }
 
   await ensureBucketExists();
 
   // Bind to 0.0.0.0 so the site is reachable from phone on the same Wi-Fi
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server işə düşdü: http://localhost:${PORT}`);
+    console.log(`Server is? dusdu: http://localhost:${PORT}`);
   });
 }
 
@@ -1148,7 +1167,7 @@ module.exports = {
 
 if (require.main === module) {
   start().catch((e) => {
-    console.error('Server başlaya bilmədi:', e);
+    console.error('Server baslaya bilm?di:', e);
     process.exit(1);
   });
 }
