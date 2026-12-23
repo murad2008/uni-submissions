@@ -1,74 +1,82 @@
 # Universitet Təqdimat / Referat Yükləmə Sistemi
 
-Universitet üçün sadə, təmiz və pulsuz (Render + Supabase) full-stack veb tətbiq. Tələbələr admin tərəfindən ağ siyahıya əlavə edildikdən sonra öz fənləri üzrə Word və Slayd fayllarını yükləyə bilirlər. Admin paneldən yükləmələri izləmək, ZIP kimi endirmək və idarə etmək mümkündür.
+Universitet üçün sadə full-stack veb tətbiq: **Supabase PostgreSQL** (məlumatlar) + **Cloudflare R2** (fayllar) + **Render** (server). Tələbələr admin tərəfindən ağ siyahıya əlavə edildikdən sonra öz fənləri üzrə Word və Slayd fayllarını yükləyə bilirlər.
 
 ## Xüsusiyyətlər
 
 - **Ağ siyahı (whitelist) giriş:** Yalnız adminin əlavə etdiyi tələbələr (Ad, Soyad, FİN) daxil ola bilir.
-- **Ulduz sistemi:** Admin tələbələri ulduzlayaraq qoruya bilər. “Ulduzlanmamışları sil” düyməsi yalnız ulduzlanmamış tələbələri (və onların fayllarını) silir; ulduzlananlar qalır. Toplu əlavədə sətir əvvəlinə `*` qoymaq olar.
+- **Yarımqrup:** Hər tələbəyə yarımqrup (`group_name`) təyin oluna bilər; monitorinq, filtr və yarımqrup ZIP endirməsində istifadə olunur.
+- **Ulduz sistemi:** Admin tələbələri ulduzlayaraq qoruya bilər. "Ulduzlanmamışları sil" düyməsi yalnız ulduzlanmamış tələbələri (və onların fayllarını) silir.
 - **FİN təhlükəsizliyi:** FİN kod bazada açıq saxlanılmır, `bcryptjs` ilə hash edilir.
-- **Fənnlər:** Admin fənn yarada, adı dəyişə və silə bilir.
-- **Yükləmə:** Hər tələbə hər fənn üzrə 1 Word sənədi (`.doc/.docx/.pdf`) və 1 Slayd (`.ppt/.pptx/.pdf`) yükləyə bilir (fayl ölçüsü limiti yoxdur; ümumi yaddaş kvotası tətbiq olunur).
-- **Əvəzləmə/Silmə:** Tələbə öz faylını yenisi ilə əvəz edə və ya silə bilər (köhnə fayl Storage-dən silinir).
+- **Fənnlər, deadline və formatlar:** Hər fənn üçün son yükləmə tarixi (`deadline_at`) və Word/Slayd üçün icazəli formatlar təyin edilir. Deadline bitdikdə tələbə tərəfində yükləmə/silmə bağlanır.
+- **Yükləmə:** Hər tələbə hər fənn üzrə 1 Word sənədi və 1 Slayd yükləyə bilir (fayl ölçüsü limiti yoxdur; ümumi 10 GB kvota var).
+- **Əvəzləmə/Silmə:** Tələbə öz faylını yenisi ilə əvəz edə və ya silə bilər (köhnə obyekt R2-dən silinir).
 - **Admin panel:**
-  - Yaddaş göstəricisi: istifadə olunan / qalıq (1 GB limitə görə)
-  - Fənn üzrə statistika: neçə tələbə yükləyib, cəmi neçə sənəd
-  - Hər tələbə üçün `2/2`, `1/2`, `0/2` statusu və fayl detalları
-  - Fənni və ya bütün fənləri ZIP olaraq endirmək (`Fənn_Adı/Ad_Soyad/fayl`)
+  - Yaddaş göstəricisi: istifadə olunan / qalıq (**10 GB** limit, **100 MB** qaldıqda yükləmə dayanır)
+  - Fənn üzrə statistika, hər tələbə üçün `2/2`, `1/2`, `0/2` statusu və fayl detalları
+  - Sürətli filtr: ad/soyad, fənn, yarımqrup, yüklənmə tarixi
+  - Fənni, **seçilmiş yarımqrupu** və ya bütün fənləri ZIP olaraq endirmək (`Fənn_Adı/Ad_Soyad/fayl`)
   - Tək fayl, fənn faylları və bütün faylları silmək
-- **Fayl saxlanması:** Bütün fayllar yalnız Supabase Storage-də saxlanılır (server diskində saxlanılmır).
+  - **Sağdan açılan idarəetmə paneli (drawer)**, 5 tab:
+    1. **Monitorinq:** fənn + yarımqrup üzrə kim yükləyib (yaşıl + tarix) / kim yükləməyib (qırmızı "Gözlənilir"); "Yükləməyənlərin adlarını kopyala"
+    2. **Tələbələr:** ağ siyahıda əlavə/redaktə/sil/ulduzlama + toplu əlavə
+    3. **Fənlər:** deadline və icazəli fayl formatlarının fənn üzrə tənzimlənməsi
+    4. **Yaddaş:** R2 + Supabase statusu, fənn üzrə həcm, təsdiqlə R2 və DB-dən sinxron təmizləmə
+    5. **Tarixçə:** kimin nəyi nə vaxt yüklədiyi/əvəz etdiyi/sildiyi (audit log)
+- **Fayl saxlanması:** Bütün fayllar **Cloudflare R2** bucket-ində saxlanılır (server diskində yoxdur); meta məlumatlar Supabase PostgreSQL-də qalır.
 
 ## Texnologiyalar
 
 - Frontend: HTML, CSS, Vanilla JavaScript
 - Backend: Node.js, Express.js
-- Verilənlər bazası: Supabase PostgreSQL
-- Fayl anbarı: Supabase Storage
-- Paketlər: `express`, `cors`, `pg`, `multer`, `@supabase/supabase-js`, `archiver`, `bcryptjs`, `dotenv`
+- Verilənlər bazası: Supabase PostgreSQL (`pg`)
+- Fayl anbarı: Cloudflare R2 (`@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`)
+- Paketlər: `express`, `cors`, `pg`, `multer`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`, `archiver`, `bcryptjs`, `dotenv`
 
 ## Qovluq strukturu
 
 ```text
 /
-├── server.js          # Backend API, static serving, ZIP
-├── package.json       # Asılılıqlar və start skripti
-├── schema.sql         # PostgreSQL cədvəlləri
-├── .env.example       # Mühit dəyişənləri nümunəsi
+├── server.js                 # Backend API, R2, static serving, ZIP
+├── package.json              # Asılılıqlar və start skripti
+├── schema.sql                # Əsas PostgreSQL cədvəlləri
+├── schema_admin_features.sql # Admin paneli üçün əlavə SQL (migrasiya)
+├── .env.example              # Mühit dəyişənləri nümunəsi
 ├── .gitignore
 ├── README.md
-└── public/            # Frontend
-    ├── index.html     # Tələbə giriş / yükləmə səhifəsi
-    ├── admin.html     # Admin panel
-    ├── style.css      # Ümumi stillər
-    ├── app.js         # Tələbə tərəfi məntiqi
-    └── admin.js       # Admin tərəfi məntiqi
+└── public/                   # Frontend
+    ├── index.html            # Tələbə giriş / yükləmə səhifəsi
+    ├── admin.html            # Admin panel + sağ drawer
+    ├── style.css             # Ümumi stillər
+    ├── app.js                # Tələbə tərəfi məntiqi
+    └── admin.js              # Admin tərəfi məntiqi
 ```
 
-## 1) Supabase qurulumu
+## 1) Supabase PostgreSQL qurulumu
 
-### 1.1 Layihə yaradın
 1. [https://supabase.com](https://supabase.com) üzərindən layihə yaradın.
-2. Layihənin **Project URL** və **API keys** dəyərlərini götürün.
+2. **SQL Editor** bölməsində `schema.sql` faylının məzmununu çalışdırın (`students`, `subjects`, `submissions`).
+3. Admin panelinin əlavə funksiyaları üçün `schema_admin_features.sql` faylını da çalışdırın:
+   - `students.group_name`
+   - `subjects.deadline_at`, `subjects.allowed_word_ext`, `subjects.allowed_slide_ext`
+   - `audit_logs` cədvəli və indeksləri
+   - *Qeyd:* Server hər dəfə başlayanda bu migrasiyaları idempotent şəkildə özü də tətbiq edir; SQL faylını əl ilə çalışdırmaq da təhlükəsizdir.
+4. **Settings → Database → Connection string (URI)** dəyərini `DATABASE_URL` kimi götürün.
 
-### 1.2 Verilənlər bazası (schema)
-1. Supabase Dashboard → **SQL Editor** bölməsinə keçin.
-2. Bu repodakı `schema.sql` faylının məzmununu yapışdırın və çalışdırın.
-3. Bu, `students`, `subjects`, `submissions` cədvəllərini yaradacaq.
+## 2) Cloudflare R2 qurulumu
 
-### 1.3 Storage bucket
-1. Supabase Dashboard → **Storage** bölməsinə keçin.
-2. `submissions` adlı bucket yaradın (private saxlayın).
-   - Qeyd: Server başladıqda service role key ilə bucket-i avtomatik yaratmağa da cəhd edir, amma əl ilə yaratmaq daha etibarlıdır.
+1. Cloudflare Dashboard → **R2 Object Storage** → **Create bucket** (məs. `submissions`).
+2. **Manage R2 API Tokens** → **Create API Token** (Object Read & Write, yalnız bu bucket üçün).
+3. Aşağıdakı dəyərləri `.env` / Render Environment Variables-a yazın:
+   - `R2_ENDPOINT` = `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
+   - `R2_ACCESS_KEY_ID`
+   - `R2_SECRET_ACCESS_KEY`
+   - `R2_BUCKET_NAME` = bucket adı
+   - Region R2 üçün həmişə `auto` istifadə olunur.
 
-### 1.4 Açarları götürün
-Supabase Dashboard-dan bunları alın:
-- **Project URL** → `SUPABASE_URL`
-- **service_role key** (secret) → `SUPABASE_SERVICE_ROLE_KEY`
-- **Database connection string (URI)** → `DATABASE_URL`
+> Əvvəllər Supabase Storage-də saxlanılan faylların obyekt açarları (`submissions.storage_path`) dəyişməyib; köhnə faylların R2 bucket-ə köçürülməsi əməliyyat məsələsidir.
 
-> ⚠️ `service_role` açarını heç vaxt frontend-ə qoymayın. Yalnız server `.env` içində saxlanmalıdır.
-
-## 2) Lokal işə salma
+## 3) Lokal işə salma
 
 ### Tələblər
 - Node.js 18+ (tövsiyə: 20+)
@@ -84,96 +92,79 @@ cp .env.example .env
 ```env
 PORT=3000
 ADMIN_PASSWORD=guclu_sifre_yazin
-
 DATABASE_URL=postgresql://... (Supabase connection string)
-SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY
-SUPABASE_BUCKET=submissions
+R2_ENDPOINT=https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com
+R2_ACCESS_KEY_ID=YOUR_R2_ACCESS_KEY_ID
+R2_SECRET_ACCESS_KEY=YOUR_R2_SECRET_ACCESS_KEY
+R2_BUCKET_NAME=submissions
 SESSION_SECRET=uzun_ve_taxtilim_olmayan_bir_secret
 ```
 
-> `SESSION_SECRET` tələbə sessiyalarını imzalamaq üçün istifadə olunur. Render-ə env variable olaraq əlavə edilməlidir. Lokal `.env`-də avtomatik random dəyər yaradılıb.
+> ⚠️ `.env` faylı `.gitignore`-dadır və GitHub-a yüklənmir. `SESSION_SECRET` tələbə sessiyalarını imzalamaq üçün istifadə olunur; təyin edilməsə server başladıqda müvəqqəti açar yaradır.
 
 Sonra:
 ```bash
 npm start
 ```
 
-Brauzerdə açın:
+Brauzerdə:
 - Tələbə səhifəsi: `http://localhost:3000/`
 - Admin panel: `http://localhost:3000/admin.html`
 
-## 3) Render-ə deploy
+## 4) Render-ə deploy
 
-1. Layihəni GitHub repoya yükləyin.
-2. Render-də **New + → Web Service** seçin.
-3. GitHub reposunu bağlayın.
-4. Ayarlar:
-   - **Runtime:** Node
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-5. **Environment Variables** bölməsinə `.env` dəyərlərini əlavə edin:
-   - `ADMIN_PASSWORD`
-   - `DATABASE_URL`
-   - `SUPABASE_URL`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-   - `SUPABASE_BUCKET` = `submissions`
-   - `SESSION_SECRET` (uzun random dəyər; `.env`-də hazır var)
-   - (`PORT` Render tərəfindən avtomatik verilir; server onu oxuyur)
-6. Deploy edin.
+1. Layihəni GitHub repoya yükləyin (`.env` yüklənməməlidir).
+2. Render-də **New + → Web Service** seçin və reponu bağlayın.
+3. Ayarlar: **Runtime:** Node, **Build Command:** `npm install`, **Start Command:** `npm start`.
+4. **Environment Variables** bölməsinə əlavə edin:
+   - `ADMIN_PASSWORD`, `DATABASE_URL`, `SESSION_SECRET`
+   - `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
+   - (`PORT` Render tərəfindən avtomatik verilir)
+5. Deploy edin.
 
 ### Dəyişiklikdən sonra Render-i yeniləmək
 
-Kod dəyişdirildikdən sonra Render avtomatik yenilənmir (Auto Deploy açıq deyilsə):
-
 ```bash
-npm test          # qısa yoxlama (Azərbaycan hərfləri, storage açarı, ZIP başlığı)
+npm test
 git add .
-git commit -m "Fix Azerbaijani filenames"
+git commit -m "Update app"
 git push origin master
 ```
 
-Sonra Render Dashboard → xidmətiniz → **Manual Deploy → Deploy latest commit**
-(və ya **Settings → Build & Deploy → Auto Deploy** açıqdırsa, push kifayətdir).
-Deploy bitdikdən sonra `https://<service>.onrender.com/api/health` açılmalı və
-`{"ok":true}` qaytarmalıdır. Brauzerdə səhifəni `Ctrl+Shift+R` ilə yeniləyin
-(statik fayllar cache-də qala bilər). Köhnə sessiya token-i localStorage-də
-saxlanılır, yenidən giriş tələb olunmur.
+Sonra Render Dashboard → **Manual Deploy → Deploy latest commit** (Auto Deploy açıqdırsa push kifayətdir).
+`https://<service>.onrender.com/api/health` → `{"ok":true}` qaytarmalıdır. Brauzerdə `Ctrl+Shift+R` ilə yeniləyin.
 
-## 4) İstifadə qaydası
+## 5) İstifadə qaydası
 
 ### Admin
-1. `/admin.html` səhifəsinə keçin və `.env`-dəki `ADMIN_PASSWORD` ilə daxil olun.
-2. **Ağ siyahı** bölməsində tələbələri əlavə edin:
-   - Tək-tək: Ad, Soyad, FİN
-   - Toplu: hər sətirdə `Ad Soyad FİN`
-3. **Fənnlər** bölməsində fənnləri yaradın.
-4. Fənnə klikləyərək kimlərin yüklədiyini (`2/2`, `1/2`, `0/2`) görün.
-5. Lazım olduqda faylları tək-tək, fənn üzrə və ya hamısını silin.
-6. Fənni və ya bütün fənləri ZIP kimi endirin.
+1. `/admin.html` səhifəsinə keçin və `ADMIN_PASSWORD` ilə daxil olun.
+2. **Tələbələrin idarəsi** və ya sağ panelin **Tələbələr** tabında tələbələri əlavə edin:
+   - Tək-tək: Ad, Soyad, FİN, (istəyə bağlı) Yarımqrup
+   - Toplu: hər sətirdə `Ad Soyad FİN [Yarımqrup]`, ulduz üçün sətrin əvvəlinə `*`
+3. **Fənnlərin idarəsi** və ya sağ panelin **Fənlər** tabında fənn yaradın, deadline və icazəli formatları təyin edin.
+4. Fənnə klikləyərək statusu görün; sürətli filtr və **Yarımqrup ZIP** ilə yalnız seçilmiş qrupu endirin.
+5. Sağ kənardakı **İdarəetmə** düyməsi ilə drawer-i açıb monitorinq, tələbə CRUD, fənn ayarları, yaddaş statusu və audit tarixçəsindən istifadə edin.
 
 ### Tələbə
 1. `/` səhifəsində Ad, Soyad, FİN ilə daxil olun.
-2. Fənni seçin.
-3. Word və/və ya Slayd faylını yükləyin.
-4. Lazım olduqda faylı dəyişin (replace) və ya silin.
+2. Fənni seçin (deadline keçibsə yükləmə bağlı görünür).
+3. Fənn üçün icazəli formatlarda Word və/və ya Slayd faylını yükləyin; lazım olduqda əvəz edin və ya silin.
 
 ## Qeydlər və məhdudiyyətlər
 
-- Yaddaş limiti 10 GB olaraq konfiqurasiya edilib. Limitə 100 MB və ya daha az qaldıqda yükləmə sistemi dayandırılır (server tərəfdə bloklanır). Admin paneldəki sayğac bu limitə görə göstərilir.
-- Word sahəsində `.doc/.docx/.pdf`, Slayd sahəsində `.ppt/.pptx/.pdf` qəbul edilir. Ayrı-ayrı fayl ölçüsü limiti yoxdur (yalnız ümumi 10 GB kvotası).
+- Ümumi yaddaş kvotası **10 GB**-dır. Qalıq yer **100 MB** və ya daha az olduqda `POST /api/submissions` server tərəfdə `403` ilə bloklanır.
+- Defolt formatlar: Word üçün `.doc,.docx,.pdf`, Slayd üçün `.ppt,.pptx,.pdf`; hər fənn üçün ayrıca dəyişdirilə bilər. Ayrı-ayrı fayl ölçüsü limiti yoxdur.
 - Bu layihə kiçik universitet istifadəsi üçün sadə həll kimi nəzərdə tutulub.
-- Render pulsuz planında servis müəyyən fəaliyyətsizlikdən sonra "sleep" ola bilər (ilk sorğu bir az gecikə bilər).
+- Render pulsuz planında servis fəaliyyətsizlikdən sonra "sleep" ola bilər.
 
 ## Təhlükəsizlik qeydləri
 
-- `ADMIN_PASSWORD` güclü seçin.
-- `SUPABASE_SERVICE_ROLE_KEY` yalnız serverdə saxlanılmalıdır.
+- `ADMIN_PASSWORD` güclü seçin; bütün yeni admin API-ləri `requireAdmin` (`x-admin-password`) ilə qorunur.
+- R2 açarları yalnız serverdə saxlanılmalıdır; fayllar admin endirmələrində qısa ömürlü signed URL ilə verilir.
 - FİN kodlar bazada bcrypt hash kimi saxlanılır.
-- Fayllar Supabase Storage-də private bucket-də saxlanılır; admin endirmələri signed URL ilə verilir.
-- Tələbə sessiyaları **HMAC ilə imzalanmış, 30 gün keçərli token** ilə işləyir; çılpaq UUID kifayət etmir.
-- Giriş və admin şifrəsi üçün **rate-limit** var: eyni IP / identitet üçün 15 dəqiqədə 5 uğursuz cəhddən sonra `429` qaytarılır.
-- Bütün SQL sorğuları **parametrli** (`$1`, `$2`, ...) yazılıb; müştəri dəyərləri SQL mətninə birləşdirilmir. `:id` parametrləri UUID ilə yoxlanılır, uzunluq limitləri tətbiq olunur.
+- Tələbə sessiyaları **HMAC ilə imzalanmış, 30 gün keçərli token** ilə işləyir.
+- Giriş və admin şifrəsi üçün **rate-limit** var (15 dəqiqədə 5 uğursuz cəhddən sonra `429`).
+- Bütün SQL sorğuları **parametrli** yazılıb; `:id` parametrləri UUID ilə yoxlanılır, uzunluq limitləri tətbiq olunur.
 
 ## Lisenziya
 

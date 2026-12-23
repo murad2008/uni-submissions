@@ -129,8 +129,32 @@
             </div>
             <div class="report-actions hidden" id="reportActions">
               <button id="downloadSubjectZipBtn" class="btn btn-secondary btn-small" type="button">Fənni ZIP yüklə</button>
+              <button id="downloadGroupZipBtn" class="btn btn-secondary btn-small" type="button">Yarımqrup ZIP</button>
               <button id="deleteSubjectFilesBtn" class="btn btn-danger-soft btn-small" type="button">Fənnin fayllarını sil</button>
             </div>
+          </div>
+          <div class="quick-filters" id="quickFilters">
+            <label class="field">
+              <span class="label">Ad / Soyad</span>
+              <input id="filterName" class="input" type="text" placeholder="Axtar..." />
+            </label>
+            <label class="field">
+              <span class="label">Fənn</span>
+              <select id="filterSubject" class="input">
+                <option value="">Seçilən fənn</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="label">Yarımqrup</span>
+              <select id="filterGroup" class="input">
+                <option value="">Bütün qruplar</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="label">Tarix (yüklənmə)</span>
+              <input id="filterDate" class="input" type="date" />
+            </label>
+            <button id="clearFiltersBtn" class="btn btn-ghost btn-small" type="button">Təmizlə</button>
           </div>
           <div id="reportSummary" class="report-summary hidden"></div>
           <div class="table-wrap">
@@ -181,6 +205,10 @@
                   <span class="label">FİN kod</span>
                   <input id="stuFin" class="input" type="text" placeholder="FİN kod" required />
                 </label>
+                <label class="field">
+                  <span class="label">Yarımqrup (istəyə bağlı)</span>
+                  <input id="stuGroup" class="input" type="text" placeholder="Məs: 1A" />
+                </label>
                 <label class="checkbox-line">
                   <input id="stuStarred" type="checkbox" />
                   <span>Ulduzlu əlavə et (qorunsun)</span>
@@ -191,7 +219,7 @@
 
             <div class="whitelist-block">
               <h3 class="block-title">Toplu əlavə et</h3>
-              <p class="help-text">Hər sətirdə bir tələbə: <code>Ad Soyad FİN</code>. Ulduzlamaq üçün sətrin əvvəlinə <code>*</code> qoyun: <code>* Ad Soyad FİN</code></p>
+              <p class="help-text">Hər sətirdə bir tələbə: <code>Ad Soyad FİN [Yarımqrup]</code>. Ulduzlamaq üçün sətrin əvvəlinə <code>*</code> qoyun: <code>* Ad Soyad FİN 1A</code></p>
               <form id="bulkStudentForm" class="form" novalidate>
                 <label class="field">
                   <span class="label">Siyahı</span>
@@ -210,13 +238,14 @@
                   <th>#</th>
                   <th>Ad</th>
                   <th>Soyad</th>
+                  <th>Yarımqrup</th>
                   <th>Ulduz</th>
                   <th>Əlavə olunma tarixi</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody id="studentsTableBody">
-                <tr><td colspan="6" class="table-empty">Yüklənir...</td></tr>
+                <tr><td colspan="7" class="table-empty">Yüklənir...</td></tr>
               </tbody>
             </table>
           </div>
@@ -231,6 +260,121 @@
       </div>
     </footer>
   </div>
+
+  <!-- RIGHT SLIDE-OVER DRAWER -->
+  <button id="drawerHandle" class="drawer-handle hidden" type="button" aria-label="İdarəetmə panelini aç" title="İdarəetmə paneli">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    <span>İdarəetmə</span>
+  </button>
+
+  <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+  <aside id="adminDrawer" class="admin-drawer hidden" aria-hidden="true" aria-label="İdarəetmə paneli">
+    <div class="drawer-header">
+      <div>
+        <p class="eyebrow">İdarəetmə paneli</p>
+        <h3 class="drawer-title">Əlavə alətlər</h3>
+      </div>
+      <button id="drawerClose" class="icon-btn" type="button" aria-label="Bağla">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="drawer-tabs" id="drawerTabs" role="tablist">
+      <button class="drawer-tab active" type="button" data-tab="monitoring" role="tab">Monitorinq</button>
+      <button class="drawer-tab" type="button" data-tab="students" role="tab">Tələbələr</button>
+      <button class="drawer-tab" type="button" data-tab="subjects" role="tab">Fənlər</button>
+      <button class="drawer-tab" type="button" data-tab="storage" role="tab">Yaddaş</button>
+      <button class="drawer-tab" type="button" data-tab="audit" role="tab">Tarixçə</button>
+    </nav>
+    <div class="drawer-body">
+      <!-- MONITORING -->
+      <section class="drawer-pane active" data-pane="monitoring">
+        <div class="drawer-section-head">
+          <h4>Kim yükləyib / Kim yükləməyib?</h4>
+          <p class="help-text">Fənn və yarımqrup seçərək statusu izləyin.</p>
+        </div>
+        <div class="form-row">
+          <label class="field"><span class="label">Fənn</span><select id="monSubject" class="input"></select></label>
+          <label class="field"><span class="label">Yarımqrup</span><select id="monGroup" class="input"><option value="">Bütün qruplar</option></select></label>
+        </div>
+        <div class="drawer-actions">
+          <button id="monCopyPendingBtn" class="btn btn-secondary btn-small" type="button">Yükləməyənlərin adlarını kopyala</button>
+          <span id="monSummary" class="muted-note"></span>
+        </div>
+        <div id="monList" class="drawer-list"></div>
+      </section>
+
+      <!-- STUDENTS CRUD -->
+      <section class="drawer-pane" data-pane="students">
+        <div class="drawer-section-head">
+          <h4>Tələbə əlavə et / redaktə et</h4>
+          <p class="help-text">Ağ siyahı. FİN kod bazada yalnız hash şəklində saxlanılır.</p>
+        </div>
+        <form id="drawerStudentForm" class="form" novalidate>
+          <input id="editStudentId" type="hidden" />
+          <div class="form-row">
+            <label class="field"><span class="label">Ad</span><input id="drawerStuFirst" class="input" type="text" required /></label>
+            <label class="field"><span class="label">Soyad</span><input id="drawerStuLast" class="input" type="text" required /></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span class="label">FİN kod</span><input id="drawerStuFin" class="input" type="text" placeholder="Yeni FİN və ya boş saxla" /></label>
+            <label class="field"><span class="label">Yarımqrup</span><input id="drawerStuGroup" class="input" type="text" placeholder="Məs: 1A" /></label>
+          </div>
+          <label class="checkbox-line"><input id="drawerStuStarred" type="checkbox" /><span>Ulduzlu (qorunur)</span></label>
+          <div class="drawer-actions">
+            <button id="drawerStuSubmit" class="btn btn-primary btn-small" type="submit">Tələbə əlavə et</button>
+            <button id="drawerStuReset" class="btn btn-ghost btn-small" type="button">Ləğv et</button>
+          </div>
+        </form>
+        <form id="drawerBulkForm" class="form drawer-bulk">
+          <span class="label">Toplu əlavə: Ad Soyad FIN [Yarımqrup]</span>
+          <textarea id="drawerBulkInput" class="input textarea" rows="3" placeholder="Aysel Məmmədova ABC1234 1A&#10;* Elvin Əliyev DEF5678 1B"></textarea>
+          <button class="btn btn-secondary btn-small" type="submit">Toplu əlavə et</button>
+        </form>
+        <div id="drawerStudentsList" class="drawer-list"></div>
+      </section>
+
+      <!-- SUBJECTS / DEADLINE / FORMATS -->
+      <section class="drawer-pane" data-pane="subjects">
+        <div class="drawer-section-head">
+          <h4>Fənlər, deadline və formatlar</h4>
+          <p class="help-text">Vaxt bitdikdə tələbə tərəfində yükləmə avtomatik bağlanır.</p>
+        </div>
+        <form id="drawerSubjectForm" class="form" novalidate>
+          <label class="field"><span class="label">Yeni fənn adı</span><input id="drawerNewSubject" class="input" type="text" required /></label>
+          <button class="btn btn-primary btn-small" type="submit">Fənn əlavə et</button>
+        </form>
+        <div id="drawerSubjectsList" class="drawer-list"></div>
+      </section>
+
+      <!-- STORAGE STATUS -->
+      <section class="drawer-pane" data-pane="storage">
+        <div class="drawer-section-head">
+          <h4>Yaddaş və sistem statusu</h4>
+          <p class="help-text">Cloudflare R2 + Supabase PostgreSQL.</p>
+        </div>
+        <div id="storageStatusBox" class="status-box">Yüklənir...</div>
+        <div id="storageSubjectBreakdown" class="drawer-list"></div>
+        <div class="form-row">
+          <label class="field"><span class="label">Təmizlənəcək fənn</span><select id="cleanupSubject" class="input"></select></label>
+        </div>
+        <div class="drawer-actions">
+          <button id="cleanupOldSubjectBtn" class="btn btn-danger-soft btn-small" type="button">Fənn fayllarını təmizlə (R2 + DB)</button>
+        </div>
+      </section>
+
+      <!-- AUDIT LOG -->
+      <section class="drawer-pane" data-pane="audit">
+        <div class="drawer-section-head">
+          <h4>Əməliyyat tarixçəsi</h4>
+          <p class="help-text">Yükləmə, əvəzləmə, silmə və idarəetmə əməliyyatları (xronoloji).</p>
+        </div>
+        <div class="drawer-actions">
+          <button id="auditRefreshBtn" class="btn btn-ghost btn-small" type="button">Yenilə</button>
+        </div>
+        <div id="auditList" class="drawer-list"></div>
+      </section>
+    </div>
+  </aside>
 
   <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
   <script src="/admin.js"></script>

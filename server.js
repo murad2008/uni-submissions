@@ -21,7 +21,7 @@ const crypto = require('crypto');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Render/Proxy arxas?nda req.ip-nin duzgun olmas? ucun
+// Render/Proxy arxasında req.ip-nin düzgün olması üçün
 app.set('trust proxy', 1);
 
 // ---------- Config ----------
@@ -42,6 +42,38 @@ const UPLOAD_FREEZE_REMAINING_BYTES = 100 * 1024 * 1024; // limitə 100 MB qald�
 
 const WORD_EXT = new Set(['.doc', '.docx', '.pdf']);
 const SLIDE_EXT = new Set(['.ppt', '.pptx', '.pdf']);
+const DEFAULT_WORD_EXT = '.doc,.docx,.pdf';
+const DEFAULT_SLIDE_EXT = '.ppt,.pptx,.pdf';
+
+function normalizeGroup(str) {
+  return String(str || '').trim().replace(/\s+/g, ' ').slice(0, 80) || null;
+}
+
+function parseAllowedExt(value, fallback) {
+  const raw = String(value || '').trim();
+  if (!raw) return new Set(fallback);
+  const set = new Set();
+  for (const part of raw.split(',')) {
+    let ext = part.trim().toLowerCase();
+    if (!ext) continue;
+    if (!ext.startsWith('.')) ext = '.' + ext;
+    if (/^\.[a-z0-9]{1,10}$/.test(ext)) set.add(ext);
+  }
+  return set.size ? set : new Set(fallback);
+}
+
+function allowedExtFor(subject, fileType) {
+  if (fileType === 'word') {
+    return parseAllowedExt(subject?.allowed_word_ext || subject?.allowedWordExt, DEFAULT_WORD_EXT);
+  }
+  return parseAllowedExt(subject?.allowed_slide_ext || subject?.allowedSlideExt, DEFAULT_SLIDE_EXT);
+}
+
+function isSubjectLocked(subject) {
+  if (!subject || !subject.deadline_at) return false;
+  const t = Date.parse(subject.deadline_at);
+  return Number.isFinite(t) && Date.now() > t;
+}
 
 function getExt(name) {
   const i = name.lastIndexOf('.');
@@ -65,8 +97,8 @@ function normalizeFin(str) {
   return String(str || '').trim().toLowerCase();
 }
 
-// Must?rid?n g?l?n ID-l?r yaln?z UUID olmal?d?r. Bu, DB-y? dusm?zd?n
-// ?vv?l yanl?s/subh?li d?y?rl?ri k?sir (SQL parametrl?sdirm? il? birlikd?).
+// Müştəridən gələn ID-lər yalnız UUID olmalıdır. Bu, DB-yə düşməzdən
+// əvvəl yanlış/subhəli dəyərləri kəsir (SQL parametrləşdirmə ilə birlikdə).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isUuid(value) {
   return UUID_RE.test(String(value || ''));
@@ -77,7 +109,7 @@ function validText(value, max = 200) {
 }
 
 // Busboy 0.x (used by multer 1.x) decodes multipart filename bytes as latin1,
-// while browsers send UTF-8. "taps?r?q.docx" therefore arrives as
+// while browsers send UTF-8. "təpsırıq.docx" therefore arrives as
 // "tapAYA�rA�q.docx". Convert the latin1 code points back to bytes and decode
 // them as UTF-8 so both the stored name and the storage key are correct.
 function fixFilenameEncoding(name) {
@@ -209,7 +241,7 @@ function loginLimiter(type, identityFn, maxIdentity, maxIp) {
     });
     if (retry > 0) {
       res.set('Retry-After', String(retry));
-      return res.status(429).json({ error: `Cox sayda ugursuz c?hd. ${retry} saniy? sonra yenid?n c?hd edin.` });
+      return res.status(429).json({ error: `Çox sayda uğursuz cəhd. ${retry} saniyə sonra yenidən cəhd edin.` });
     }
 
     req.rateState = { keys, entries, maxima, now };
@@ -264,9 +296,9 @@ app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Butun /:id parametrleri ucun UUID yoxlamas? (SQL injection tokenizer-? bel? dusm?z)
+// Bütün /:id parametrləri üçün UUID yoxlaması (SQL injection tokenizer-ə belə düşməz)
 app.param('id', (req, res, next, value) => {
-  if (!isUuid(value)) return res.status(400).json({ error: 'Yanl?s ID format?.' });
+  if (!isUuid(value)) return res.status(400).json({ error: 'Yanlış ID formatı.' });
   next();
 });
 
@@ -274,10 +306,10 @@ app.param('id', (req, res, next, value) => {
 function requireAdmin(req, res, next) {
   const pass = req.header('x-admin-password');
   if (!ADMIN_PASSWORD) {
-    return res.status(500).json({ error: 'ADMIN_PASSWORD serverd? t?yin edilm?yib.' });
+    return res.status(500).json({ error: 'ADMIN_PASSWORD serverdə təyin edilməyib.' });
   }
   if (!pass || !timingSafeEqualText(pass, ADMIN_PASSWORD)) {
-    return res.status(401).json({ error: 'Admin sifr?si yanl?sd?r.' });
+    return res.status(401).json({ error: 'Admin şifrəsi yanlışdır.' });
   }
   next();
 }
@@ -290,7 +322,7 @@ const upload = multer({
 // ---------- Helpers ----------
 async function db(query, params) {
   if (!pool) {
-    const err = new Error('DATABASE_URL konfiqurasiya edilm?yib. Layih? qovlugundak? .env fayl?n? doldurun (Supabase PostgreSQL).');
+    const err = new Error('DATABASE_URL konfiqurasiya edilməyib. Layihə qovluğundakı .env faylını doldurun (Supabase PostgreSQL).');
     err.status = 503;
     throw err;
   }
@@ -302,13 +334,25 @@ async function db(query, params) {
   }
 }
 
+async function writeAuditLog({ action, actorRole, actorName, studentId = null, subjectId = null, submissionId = null, fileType = null, fileName = null, details = null }) {
+  try {
+    await db(
+      `INSERT INTO audit_logs (action, actor_role, actor_name, student_id, subject_id, submission_id, file_type, file_name, details)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [action, actorRole, actorName || null, studentId, subjectId, submissionId, fileType, fileName || null, details || null]
+    );
+  } catch (e) {
+    console.warn('Audit log yazılmadı:', e.message);
+  }
+}
+
 async function ensureBucketExists() {
-  if (!r2) { console.warn('R2 konfiqurasiya edilm?yib, bucket yoxlamas? oturuldu.'); return; }
+  if (!r2) { console.warn('R2 konfiqurasiya edilməyib, bucket yoxlaması oturuldu.'); return; }
   try {
     await r2.send(new HeadBucketCommand({ Bucket: R2_BUCKET_NAME }));
-    console.log(`R2 bucket ?lcatand?r: ${R2_BUCKET_NAME}`);
+    console.log(`R2 bucket əlcatandır: ${R2_BUCKET_NAME}`);
   } catch (e) {
-    console.warn(`R2 bucket yoxlanmad? (${R2_BUCKET_NAME}):`, e.message || e);
+    console.warn(`R2 bucket yoxlanmadı (${R2_BUCKET_NAME}):`, e.message || e);
   }
 }
 
@@ -338,7 +382,7 @@ function requireStudentAuth(req, res, next) {
   const raw = (req.header('x-student-token') || '').replace(/^Bearer\s+/i, '');
   const payload = verifyStudentToken(raw);
   if (!payload || !payload.sub) {
-    return res.status(401).json({ error: 'T?l?b? girisi t?l?b olunur v? ya sessiyan?n vaxt? bitib.' });
+    return res.status(401).json({ error: 'Tələbə girişi tələb olunur və ya sessiyanın vaxtı bitib.' });
   }
   req.studentId = payload.sub;
   next();
@@ -356,12 +400,14 @@ async function getOwnedSubmission(submissionId, studentId) {
   return rows[0] || null;
 }
 
-function validateUploadMeta(fileType, file) {
+function validateUploadMeta(fileType, file, subject = null) {
   const ext = getExt(file.originalname);
   if (fileType === 'word') {
-    if (!WORD_EXT.has(ext)) return 'Word sahəsinə yalnız .doc, .docx və ya .pdf formatında fayl yükləyə bilərsiniz.';
+    const allowed = subject ? allowedExtFor(subject, 'word') : WORD_EXT;
+    if (!allowed.has(ext)) return 'Word sahəsinə yalnız ' + Array.from(allowed).join(', ') + ' formatında fayl yükləyə bilərsiniz.';
   } else if (fileType === 'slide') {
-    if (!SLIDE_EXT.has(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
+    const allowed = subject ? allowedExtFor(subject, 'slide') : SLIDE_EXT;
+    if (!allowed.has(ext)) return 'Slayd üçün yalnız ' + Array.from(allowed).join(', ') + ' formatında fayl yükləyə bilərsiniz.';
   } else {
     return 'fileType yanlışdır (word və ya slide olmalıdır).';
   }
@@ -369,7 +415,7 @@ function validateUploadMeta(fileType, file) {
 }
 
 async function storageRemove(paths) {
-  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilməyib (.env).');
   const list = (paths || []).filter(Boolean);
   if (list.length === 0) return;
   // S3 DeleteObjects supports up to 1000 keys per call; chunk defensively.
@@ -381,16 +427,16 @@ async function storageRemove(paths) {
         Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
       }));
       const errs = out.Errors || [];
-      if (errs.length) console.warn('R2 silm? x?tas?:', errs.map((e) => e.Key));
+      if (errs.length) console.warn('R2 silmə xətası:', errs.map((e) => e.Key));
     } catch (e) {
       // Log but don't hard-fail the DB cleanup; orphaned storage can be reaped later.
-      console.warn('R2 silm? x?tas?:', e.message || e, chunk);
+      console.warn('R2 silmə xətası:', e.message || e, chunk);
     }
   }
 }
 
 async function storageUpload(storagePath, buffer, mimeType) {
-  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilməyib (.env).');
   try {
     await r2.send(new PutObjectCommand({
       Bucket: R2_BUCKET_NAME,
@@ -399,12 +445,12 @@ async function storageUpload(storagePath, buffer, mimeType) {
       ContentType: mimeType || 'application/octet-stream',
     }));
   } catch (e) {
-    throw new Error('R2 yukl?m? x?tas?: ' + (e.message || e));
+    throw new Error('R2 yükləmə xətası: ' + (e.message || e));
   }
 }
 
 async function storageSignedUrl(storagePath, expiresIn = 60) {
-  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilməyib (.env).');
   try {
     return await getSignedUrl(
       r2,
@@ -412,19 +458,19 @@ async function storageSignedUrl(storagePath, expiresIn = 60) {
       { expiresIn }
     );
   } catch (e) {
-    throw new Error('Signed URL x?tas?: ' + (e.message || e));
+    throw new Error('Signed URL xətası: ' + (e.message || e));
   }
 }
 
 async function storageDownload(storagePath) {
-  if (!r2) throw new Error('R2 Storage konfiqurasiya edilm?yib (.env).');
+  if (!r2) throw new Error('R2 Storage konfiqurasiya edilməyib (.env).');
   try {
     const out = await r2.send(new GetObjectCommand({ Bucket: R2_BUCKET_NAME, Key: storagePath }));
     const chunks = [];
     for await (const chunk of out.Body) chunks.push(Buffer.from(chunk));
     return Buffer.concat(chunks);
   } catch (e) {
-    throw new Error('R2 download x?tas?: ' + (e.message || e));
+    throw new Error('R2 download xətası: ' + (e.message || e));
   }
 }
 
@@ -444,10 +490,10 @@ app.post(
   loginLimiter('admin-login', () => 'admin', 5, 8),
   (req, res) => {
     const { password } = req.body || {};
-    if (!ADMIN_PASSWORD) return res.status(500).json({ error: 'ADMIN_PASSWORD t?yin edilm?yib.' });
+    if (!ADMIN_PASSWORD) return res.status(500).json({ error: 'ADMIN_PASSWORD təyin edilməyib.' });
     if (!password || !timingSafeEqualText(password, ADMIN_PASSWORD)) {
       markFailure(req);
-      return res.status(401).json({ error: 'Sifr? yanl?sd?r.' });
+      return res.status(401).json({ error: 'Şifrə yanlışdır.' });
     }
     markSuccess(req);
     res.json({ ok: true });
@@ -458,7 +504,7 @@ app.post(
 app.get('/api/admin/students', requireAdmin, async (req, res) => {
   try {
     const { rows } = await db(
-      `SELECT id, first_name, last_name, is_starred, created_at
+      `SELECT id, first_name, last_name, group_name, is_starred, created_at
        FROM students ORDER BY last_name ASC, first_name ASC`
     );
     res.json({ students: rows });
@@ -469,31 +515,32 @@ app.get('/api/admin/students', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/students', requireAdmin, async (req, res) => {
   try {
-    const { firstName, lastName, fin, starred } = req.body || {};
+    const { firstName, lastName, fin, starred, groupName } = req.body || {};
     const fn = normalizePerson(firstName);
     const ln = normalizePerson(lastName);
     const finNorm = normalizeFin(fin);
-    if (!fn || !ln || !finNorm) return res.status(400).json({ error: 'Ad, soyad v? FIN t?l?b olunur.' });
-    if (fn.length > 100 || ln.length > 100 || finNorm.length > 100) return res.status(400).json({ error: 'Sah?l?r cox uzundur.' });
-    if (finNorm.length < 5) return res.status(400).json({ error: 'FIN kod cox q?sad?r.' });
+    const group = normalizeGroup(groupName);
+    if (!fn || !ln || !finNorm) return res.status(400).json({ error: 'Ad, soyad və FIN tələb olunur.' });
+    if (fn.length > 100 || ln.length > 100 || finNorm.length > 100) return res.status(400).json({ error: 'Sahələr çox uzundur.' });
+    if (finNorm.length < 5) return res.status(400).json({ error: 'FIN kod çox qısadır.' });
 
-    // Prevent duplicate (same name + same FIN)
     const existing = await getStudentByIdentity(fn, ln, finNorm);
-    if (existing) return res.status(409).json({ error: 'Bu t?l?b? art?q movcuddur.' });
+    if (existing) return res.status(409).json({ error: 'Bu tələbə artıq mövcuddur.' });
 
     const hash = await bcrypt.hash(finNorm, 10);
     const { rows } = await db(
-      `INSERT INTO students (first_name, last_name, fin_hash, is_starred)
-       VALUES ($1, $2, $3, $4) RETURNING id, first_name, last_name, is_starred, created_at`,
-      [fn, ln, hash, !!starred]
+      `INSERT INTO students (first_name, last_name, fin_hash, is_starred, group_name)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id, first_name, last_name, group_name, is_starred, created_at`,
+      [fn, ln, hash, !!starred, group]
     );
+    await writeAuditLog({ action: 'student_add', actorRole: 'admin', actorName: 'admin', studentId: rows[0].id, details: fn + ' ' + ln });
     res.status(201).json({ student: rows[0] });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// Bulk add students: accepts { lines: "Ad Soyad FIN\n..." } or { students: [{firstName,lastName,fin}, ...] }
+// Bulk add students: { lines: "Ad Soyad FIN [Yarımqrup]\n..." } or { students: [{firstName,lastName,fin,groupName,starred}, ...] }
 app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
   try {
     let items = [];
@@ -502,22 +549,22 @@ app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
     } else if (typeof req.body?.lines === 'string') {
       const lines = req.body.lines.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
       for (const rawLine of lines) {
-        // Optional leading '*' marks the student as starred/protected.
         const isStarredLine = rawLine.startsWith('*');
         const line = isStarredLine ? rawLine.slice(1).trim() : rawLine;
-        // Expected: FirstName LastName FIN (FIN is last token)
         const parts = line.split(/\s+/);
         if (parts.length < 3) {
-          items.push({ _raw: rawLine, _error: 'Format: Ad Soyad FIN' });
+          items.push({ _raw: rawLine, _error: 'Format: Ad Soyad FIN [Yarımqrup]' });
           continue;
         }
+        // Optional last token as group when 4+ tokens (e.g. "Ad Soyad FIN 1A")
+        const groupName = parts.length >= 4 ? parts.pop() : null;
         const fin = parts.pop();
         const firstName = parts.shift();
-        const lastName = parts.join(' '); // allow multi-part last names
-        items.push({ firstName, lastName, fin, starred: isStarredLine });
+        const lastName = parts.join(' ');
+        items.push({ firstName, lastName, fin, groupName, starred: isStarredLine });
       }
     } else {
-      return res.status(400).json({ error: 'students v? ya lines gond?rin.' });
+      return res.status(400).json({ error: 'students və ya lines göndərin.' });
     }
 
     const results = { added: 0, skipped: 0, errors: [] };
@@ -532,7 +579,7 @@ app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
       const finNorm = normalizeFin(it.fin);
       if (!fn || !ln || !finNorm || fn.length > 100 || ln.length > 100 || finNorm.length > 100) {
         results.skipped++;
-        results.errors.push({ line: `${it.firstName || ''} ${it.lastName || ''}`.trim(), error: 'Bos v? ya cox uzun sah?' });
+        results.errors.push({ line: `${it.firstName || ''} ${it.lastName || ''}`.trim(), error: 'Boş və ya çox uzun sahə' });
         continue;
       }
       const existing = await getStudentByIdentity(fn, ln, finNorm);
@@ -542,12 +589,47 @@ app.post('/api/admin/students/bulk', requireAdmin, async (req, res) => {
       }
       const hash = await bcrypt.hash(finNorm, 10);
       await db(
-        `INSERT INTO students (first_name, last_name, fin_hash, is_starred) VALUES ($1, $2, $3, $4)`,
-        [fn, ln, hash, !!it.starred]
+        `INSERT INTO students (first_name, last_name, fin_hash, is_starred, group_name) VALUES ($1, $2, $3, $4, $5)`,
+        [fn, ln, hash, !!it.starred, normalizeGroup(it.groupName)]
       );
       results.added++;
     }
     res.json(results);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Edit student (whitelist CRUD)
+app.put('/api/admin/students/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { firstName, lastName, fin, groupName, starred } = req.body || {};
+    const fn = normalizePerson(firstName);
+    const ln = normalizePerson(lastName);
+    const group = normalizeGroup(groupName);
+    if (!fn || !ln) return res.status(400).json({ error: 'Ad və soyad tələb olunur.' });
+    if (fn.length > 100 || ln.length > 100) return res.status(400).json({ error: 'Sahələr çox uzundur.' });
+
+    const updates = ['first_name = $1', 'last_name = $2', 'group_name = $3'];
+    const params = [fn, ln, group];
+    if (fin !== undefined && String(fin).trim() !== '') {
+      const finNorm = normalizeFin(fin);
+      if (finNorm.length < 5 || finNorm.length > 100) return res.status(400).json({ error: 'FIN kod çox qısa və ya uzundur.' });
+      params.push(await bcrypt.hash(finNorm, 10));
+      updates.push(`fin_hash = $${params.length}`);
+    }
+    if (starred !== undefined) {
+      params.push(!!starred);
+      updates.push(`is_starred = $${params.length}`);
+    }
+    params.push(id);
+    const { rows } = await db(
+      `UPDATE students SET ${updates.join(', ')} WHERE id = $${params.length} RETURNING id, first_name, last_name, group_name, is_starred, created_at`,
+      params
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Tələbə tapılmadı.' });
+    res.json({ student: rows[0] });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -558,10 +640,11 @@ app.patch('/api/admin/students/:id/star', requireAdmin, async (req, res) => {
   try {
     const { starred } = req.body || {};
     const { rows } = await db(
-      `UPDATE students SET is_starred = $1 WHERE id = $2 RETURNING id, first_name, last_name, is_starred`,
+      `UPDATE students SET is_starred = $1 WHERE id = $2 RETURNING id, first_name, last_name, group_name, is_starred, created_at`,
       [!!starred, req.params.id]
     );
-    if (!rows[0]) return res.status(404).json({ error: 'Tal?b? tap?lmad?.' });
+    if (!rows[0]) return res.status(404).json({ error: 'Tələbə tapılmadı.' });
+    await writeAuditLog({ action: 'student_star', actorRole: 'admin', actorName: 'admin', studentId: rows[0].id, details: starred ? 'starred' : 'unstarred' });
     res.json({ student: rows[0] });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -600,8 +683,11 @@ app.delete('/api/admin/students/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     // Remove student's files from storage first
     const { rows: subs } = await db(`SELECT storage_path FROM submissions WHERE student_id = $1`, [id]);
+    const { rows: stuRows } = await db(`SELECT first_name, last_name FROM students WHERE id = $1`, [id]);
     await storageRemove(subs.map((s) => s.storage_path));
     await db(`DELETE FROM students WHERE id = $1`, [id]);
+    const label = stuRows[0] ? `${stuRows[0].first_name} ${stuRows[0].last_name}` : id;
+    await writeAuditLog({ action: 'student_delete', actorRole: 'admin', actorName: 'admin', details: `${label} · ${subs.length} files` });
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -612,7 +698,8 @@ app.delete('/api/admin/students/:id', requireAdmin, async (req, res) => {
 app.get('/api/subjects', async (req, res) => {
   try {
     const { rows } = await db(
-      `SELECT s.id, s.name, s.created_at,
+      `SELECT s.id, s.name, s.created_at, s.deadline_at,
+              s.allowed_word_ext, s.allowed_slide_ext,
               COALESCE(COUNT(sub.id), 0)::int AS file_count,
               COALESCE(SUM(sub.file_size), 0)::bigint AS total_bytes
        FROM subjects s
@@ -620,24 +707,37 @@ app.get('/api/subjects', async (req, res) => {
        GROUP BY s.id
        ORDER BY s.created_at DESC`
     );
-    res.json({ subjects: rows });
+    res.json({ subjects: rows.map((r) => ({ ...r, is_locked: isSubjectLocked(r) })) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
+function parseDeadline(value) {
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const ms = Date.parse(String(value));
+  if (!Number.isFinite(ms)) return invalidDeadline;
+  return new Date(ms).toISOString();
+}
+const invalidDeadline = Symbol('invalid-deadline');
+
 app.post('/api/admin/subjects', requireAdmin, async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'F?nn ad? t?l?b olunur.' });
-    if (name.length > 200) return res.status(400).json({ error: 'F?nn ad? cox uzundur.' });
+    if (!name) return res.status(400).json({ error: 'Fənn adı tələb olunur.' });
+    if (name.length > 200) return res.status(400).json({ error: 'Fənn adı çox uzundur.' });
+    const deadline = parseDeadline(req.body?.deadlineAt);
+    if (deadline === invalidDeadline) return res.status(400).json({ error: 'Yanlış deadline tarixi.' });
+    const wordExt = String(req.body?.allowedWordExt || '').trim() || DEFAULT_WORD_EXT;
+    const slideExt = String(req.body?.allowedSlideExt || '').trim() || DEFAULT_SLIDE_EXT;
     const { rows } = await db(
-      `INSERT INTO subjects (name) VALUES ($1) RETURNING id, name, created_at`,
-      [name]
+      `INSERT INTO subjects (name, deadline_at, allowed_word_ext, allowed_slide_ext)
+       VALUES ($1, $2, $3, $4) RETURNING id, name, created_at, deadline_at, allowed_word_ext, allowed_slide_ext`,
+      [name, deadline, wordExt, slideExt]
     );
     res.status(201).json({ subject: rows[0] });
   } catch (e) {
-    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda f?nn art?q var.' });
+    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda fənn artıq var.' });
     res.status(500).json({ error: e.message });
   }
 });
@@ -646,16 +746,48 @@ app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const name = String(req.body?.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'F?nn ad? t?l?b olunur.' });
-    if (name.length > 200) return res.status(400).json({ error: 'F?nn ad? cox uzundur.' });
+    if (!name) return res.status(400).json({ error: 'Fənn adı tələb olunur.' });
+    if (name.length > 200) return res.status(400).json({ error: 'Fənn adı çox uzundur.' });
+    const deadline = parseDeadline(req.body?.deadlineAt);
+    if (deadline === invalidDeadline) return res.status(400).json({ error: 'Yanlış deadline tarixi.' });
     const { rows } = await db(
-      `UPDATE subjects SET name = $1 WHERE id = $2 RETURNING id, name, created_at`,
-      [name, id]
+      `UPDATE subjects
+       SET name = $1,
+           deadline_at = COALESCE($2, deadline_at),
+           allowed_word_ext = COALESCE($3, allowed_word_ext),
+           allowed_slide_ext = COALESCE($4, allowed_slide_ext)
+       WHERE id = $5
+       RETURNING id, name, created_at, deadline_at, allowed_word_ext, allowed_slide_ext`,
+      [name, deadline, req.body?.allowedWordExt || null, req.body?.allowedSlideExt || null, id]
     );
-    if (!rows[0]) return res.status(404).json({ error: 'F?nn tap?lmad?.' });
+    if (!rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
     res.json({ subject: rows[0] });
   } catch (e) {
-    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda f?nn art?q var.' });
+    if (e.code === '23505') return res.status(409).json({ error: 'Bu adda fənn artıq var.' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Update deadline & allowed formats for a subject
+app.patch('/api/admin/subjects/:id/settings', requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const hasDeadline = Object.prototype.hasOwnProperty.call(req.body || {}, 'deadlineAt');
+    const deadline = hasDeadline ? parseDeadline(req.body.deadlineAt) : undefined;
+    if (deadline === invalidDeadline) return res.status(400).json({ error: 'Yanlış deadline tarixi.' });
+    const { rows } = await db(
+      `UPDATE subjects SET
+         deadline_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE deadline_at END,
+         allowed_word_ext = COALESCE($4, allowed_word_ext),
+         allowed_slide_ext = COALESCE($5, allowed_slide_ext)
+       WHERE id = $1
+       RETURNING id, name, created_at, deadline_at, allowed_word_ext, allowed_slide_ext`,
+      [id, hasDeadline, hasDeadline ? deadline : null, req.body?.allowedWordExt || null, req.body?.allowedSlideExt || null]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+    await writeAuditLog({ action: 'subject_settings', actorRole: 'admin', actorName: 'admin', subjectId: id, details: JSON.stringify(req.body || {}) });
+    res.json({ subject: { ...rows[0], is_locked: isSubjectLocked(rows[0]) } });
+  } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
@@ -663,10 +795,12 @@ app.put('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
 app.delete('/api/admin/subjects/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    // Delete files in storage for this subject
     const { rows: subs } = await db(`SELECT storage_path FROM submissions WHERE subject_id = $1`, [id]);
+    const { rows: subjRows } = await db(`SELECT name FROM subjects WHERE id = $1`, [id]);
     await storageRemove(subs.map((s) => s.storage_path));
     await db(`DELETE FROM subjects WHERE id = $1`, [id]);
+    const label = subjRows[0] ? subjRows[0].name : id;
+    await writeAuditLog({ action: 'subject_delete', actorRole: 'admin', actorName: 'admin', details: `${label} · ${subs.length} files` });
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -688,7 +822,7 @@ app.post(
       const student = await getStudentByIdentity(firstName, lastName, fin);
       if (!student) {
         markFailure(req);
-        return res.status(401).json({ error: 'M?lumatlar tap?lmad?. Ad, soyad v? FIN kodu yoxlay?n.' });
+        return res.status(401).json({ error: 'Məlumatlar tapılmadı. Ad, soyad və FIN kodu yoxlayın.' });
       }
       markSuccess(req);
       res.json({
@@ -709,7 +843,7 @@ app.post(
 app.get('/api/my/submissions', requireStudentAuth, async (req, res) => {
   try {
     const { subjectId } = req.query;
-    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanl?s subjectId format?.' });
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
     const { rows } = await db(
       `SELECT id, file_type, original_name, file_size, created_at, updated_at
        FROM submissions
@@ -731,22 +865,24 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
   try {
     const { subjectId, fileType } = req.body || {};
     const file = req.file;
-    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanl?s subjectId format?.' });
-    if (!file) return res.status(400).json({ error: 'Fayl secilm?yib.' });
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
+    if (!file) return res.status(400).json({ error: 'Fayl seçilməyib.' });
 
     // Repair multipart filename encoding before validation / storage key creation
     if (file.originalname) file.originalname = fixFilenameEncoding(file.originalname);
 
-    const validationError = validateUploadMeta(fileType, file);
-    if (validationError) return res.status(400).json({ error: validationError });
-
     // Verify subject exists
-    const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
-    if (!subRes.rows[0]) return res.status(404).json({ error: 'F?nn tap?lmad?.' });
+    const subRes = await db(`SELECT id, name, deadline_at, allowed_word_ext, allowed_slide_ext FROM subjects WHERE id = $1`, [subjectId]);
+    const subject = subRes.rows[0];
+    if (!subject) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+    if (isSubjectLocked(subject)) return res.status(403).json({ error: 'Bu fənn üçün yükləmə müddəti bitib. Yükləmə bağlanıb.' });
+
+    const validationError = validateUploadMeta(fileType, file, subject);
+    if (validationError) return res.status(400).json({ error: validationError });
 
     // Verify student exists
     const stuRes = await db(`SELECT id, first_name, last_name FROM students WHERE id = $1`, [req.studentId]);
-    if (!stuRes.rows[0]) return res.status(401).json({ error: 'T?l?b? tap?lmad?. Yenid?n daxil olun.' });
+    if (!stuRes.rows[0]) return res.status(401).json({ error: 'Tələbə tapılmadı. Yenidən daxil olun.' });
     const student = stuRes.rows[0];
 
     // If replacing, delete old storage object first
@@ -786,6 +922,7 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
       );
       // Remove old storage object (best-effort)
       await storageRemove([old.storage_path]);
+      await writeAuditLog({ action: 'replace', actorRole: 'student', actorName: student.first_name + ' ' + student.last_name, studentId: req.studentId, subjectId, submissionId: rows[0].id, fileType, fileName: file.originalname });
       return res.json({ submission: rows[0], replaced: true });
     } else {
       const { rows } = await db(
@@ -794,11 +931,12 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
          RETURNING id, file_type, original_name, file_size, created_at, updated_at`,
         [req.studentId, subjectId, fileType, file.originalname, storagePath, file.size, file.mimetype || null]
       );
+      await writeAuditLog({ action: 'upload', actorRole: 'student', actorName: student.first_name + ' ' + student.last_name, studentId: req.studentId, subjectId, submissionId: rows[0].id, fileType, fileName: file.originalname });
       return res.status(201).json({ submission: rows[0], replaced: false });
     }
   } catch (e) {
     console.error('Upload error:', e);
-    res.status(500).json({ error: e.message || 'Yukl?m? zaman? x?ta bas verdi.' });
+    res.status(500).json({ error: e.message || 'Yükləmə zamanı xəta baş verdi.' });
   }
 });
 
@@ -806,9 +944,12 @@ app.post('/api/submissions', requireStudentAuth, upload.single('file'), async (r
 app.delete('/api/submissions/:id', requireStudentAuth, async (req, res) => {
   try {
     const sub = await getOwnedSubmission(req.params.id, req.studentId);
-    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
+    const lockRes = await db(`SELECT deadline_at FROM subjects WHERE id = $1`, [sub.subject_id]);
+    if (isSubjectLocked(lockRes.rows[0])) return res.status(403).json({ error: 'Bu fənn üçün yükləmə müddəti bitib. Fayl silinə bilməz.' });
     await storageRemove([sub.storage_path]);
     await db(`DELETE FROM submissions WHERE id = $1`, [sub.id]);
+    await writeAuditLog({ action: 'delete', actorRole: 'student', actorName: sub.first_name + ' ' + sub.last_name, studentId: req.studentId, subjectId: sub.subject_id, submissionId: sub.id, fileType: sub.file_type, fileName: sub.original_name });
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -819,7 +960,7 @@ app.delete('/api/submissions/:id', requireStudentAuth, async (req, res) => {
 app.get('/api/submissions/:id/download', requireStudentAuth, async (req, res) => {
   try {
     const sub = await getOwnedSubmission(req.params.id, req.studentId);
-    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
     const url = await storageSignedUrl(sub.storage_path, 60);
     res.json({ url });
   } catch (e) {
@@ -866,11 +1007,11 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
 app.get('/api/admin/subjects/:id/report', requireAdmin, async (req, res) => {
   try {
     const subjectId = req.params.id;
-    const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
-    if (!subRes.rows[0]) return res.status(404).json({ error: 'F?nn tap?lmad?.' });
+    const subRes = await db(`SELECT id, name, deadline_at, allowed_word_ext, allowed_slide_ext FROM subjects WHERE id = $1`, [subjectId]);
+    if (!subRes.rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
 
     const studentsRes = await db(
-      `SELECT id, first_name, last_name FROM students ORDER BY last_name ASC, first_name ASC`
+      `SELECT id, first_name, last_name, group_name FROM students ORDER BY last_name ASC, first_name ASC`
     );
     const filesRes = await db(
       `SELECT id, student_id, file_type, original_name, file_size, created_at, updated_at
@@ -895,8 +1036,10 @@ app.get('/api/admin/subjects/:id/report', requireAdmin, async (req, res) => {
         studentId: st.id,
         firstName: st.first_name,
         lastName: st.last_name,
+        groupName: st.group_name || '',
         submittedCount: count,
         status: `${count}/2`,
+        uploadedAt: [word?.updated_at || word?.created_at, slide?.updated_at || slide?.created_at].filter(Boolean).sort().pop() || null,
         word,
         slide,
       };
@@ -904,7 +1047,7 @@ app.get('/api/admin/subjects/:id/report', requireAdmin, async (req, res) => {
 
     const submittedStudents = rows.filter((r) => r.submittedCount > 0).length;
     res.json({
-      subject: subRes.rows[0],
+      subject: { ...subRes.rows[0], is_locked: isSubjectLocked(subRes.rows[0]) },
       totalStudents: rows.length,
       submittedStudents,
       totalFiles: filesRes.rows.length,
@@ -920,7 +1063,7 @@ app.get('/api/admin/submissions/:id/download', requireAdmin, async (req, res) =>
   try {
     const { rows } = await db(`SELECT * FROM submissions WHERE id = $1`, [req.params.id]);
     const sub = rows[0];
-    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
     const url = await storageSignedUrl(sub.storage_path, 60);
     res.json({ url });
   } catch (e) {
@@ -933,9 +1076,10 @@ app.delete('/api/admin/submissions/:id', requireAdmin, async (req, res) => {
   try {
     const { rows } = await db(`SELECT * FROM submissions WHERE id = $1`, [req.params.id]);
     const sub = rows[0];
-    if (!sub) return res.status(404).json({ error: 'Fayl tap?lmad?.' });
+    if (!sub) return res.status(404).json({ error: 'Fayl tapılmadı.' });
     await storageRemove([sub.storage_path]);
     await db(`DELETE FROM submissions WHERE id = $1`, [sub.id]);
+    await writeAuditLog({ action: 'admin_delete', actorRole: 'admin', actorName: 'admin', studentId: sub.student_id, subjectId: sub.subject_id, submissionId: sub.id, fileType: sub.file_type, fileName: sub.original_name });
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -949,6 +1093,7 @@ app.delete('/api/admin/subjects/:id/submissions', requireAdmin, async (req, res)
     const { rows } = await db(`SELECT storage_path FROM submissions WHERE subject_id = $1`, [subjectId]);
     await storageRemove(rows.map((r) => r.storage_path));
     await db(`DELETE FROM submissions WHERE subject_id = $1`, [subjectId]);
+    await writeAuditLog({ action: 'cleanup', actorRole: 'admin', actorName: 'admin', subjectId, details: rows.length + ' files' });
     res.json({ ok: true, deleted: rows.length });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -960,13 +1105,141 @@ app.delete('/api/admin/submissions', requireAdmin, async (req, res) => {
   try {
     // Fetch in batches to be safe
     const { rows } = await db(`SELECT storage_path FROM submissions`);
-    // Supabase remove supports up to 1000 paths per call; chunk it
+    // R2 DeleteObjects supports up to 1000 keys per call; chunk it
     const paths = rows.map((r) => r.storage_path).filter(Boolean);
     for (let i = 0; i < paths.length; i += 500) {
       await storageRemove(paths.slice(i, i + 500));
     }
     await db(`DELETE FROM submissions`);
+    await writeAuditLog({ action: 'cleanup', actorRole: 'admin', actorName: 'admin', details: rows.length + ' files (all subjects)' });
     res.json({ ok: true, deleted: rows.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ---------- API: Admin monitoring / groups / storage / audit ----------
+app.get('/api/admin/groups', requireAdmin, async (req, res) => {
+  try {
+    const { rows } = await db(`SELECT DISTINCT group_name FROM students WHERE group_name IS NOT NULL AND trim(group_name) <> '' ORDER BY group_name ASC`);
+    res.json({ groups: rows.map((r) => r.group_name) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Monitoring: who uploaded / who is pending, filtered by subject and group
+app.get('/api/admin/monitoring', requireAdmin, async (req, res) => {
+  try {
+    const { subjectId, group } = req.query;
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
+    const groupFilter = normalizeGroup(group);
+    const subRes = await db(`SELECT id, name, deadline_at FROM subjects WHERE id = $1`, [subjectId]);
+    if (!subRes.rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+    const { rows } = await db(
+      `SELECT st.id AS student_id, st.first_name, st.last_name, st.group_name,
+              sub.id AS submission_id, sub.file_type, sub.original_name, sub.created_at, sub.updated_at
+       FROM students st
+       LEFT JOIN submissions sub ON sub.student_id = st.id AND sub.subject_id = $1
+       WHERE ($2::text IS NULL OR st.group_name = $2)
+       ORDER BY st.group_name NULLS LAST, st.last_name ASC, st.first_name ASC`,
+      [subjectId, groupFilter]
+    );
+    const byStudent = new Map();
+    for (const r of rows) {
+      if (!byStudent.has(r.student_id)) {
+        byStudent.set(r.student_id, {
+          studentId: r.student_id,
+          firstName: r.first_name,
+          lastName: r.last_name,
+          groupName: r.group_name || '',
+          files: [],
+        });
+      }
+      if (r.submission_id) byStudent.get(r.student_id).files.push({
+        id: r.submission_id, fileType: r.file_type,
+        originalName: fixFilenameEncoding(r.original_name),
+        createdAt: r.created_at, updatedAt: r.updated_at,
+      });
+    }
+    const students = Array.from(byStudent.values()).map((s) => {
+      const uploadedAt = s.files.map((f) => f.updatedAt || f.createdAt).filter(Boolean).sort().pop() || null;
+      return {
+        ...s,
+        uploaded: s.files.length > 0,
+        uploadedAt,
+        word: s.files.find((f) => f.fileType === 'word') || null,
+        slide: s.files.find((f) => f.fileType === 'slide') || null,
+      };
+    });
+    res.json({
+      subject: { ...subRes.rows[0], is_locked: isSubjectLocked(subRes.rows[0]) },
+      group: groupFilter,
+      students,
+      uploadedCount: students.filter((s) => s.uploaded).length,
+      pendingCount: students.filter((s) => !s.uploaded).length,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Storage & system status (R2 + Supabase Postgres)
+app.get('/api/admin/storage-status', requireAdmin, async (req, res) => {
+  try {
+    await db('SELECT 1');
+    let r2Ok = false;
+    let r2Error = null;
+    if (!r2) {
+      r2Error = 'R2 konfiqurasiya edilməyib (.env).';
+    } else {
+      try {
+        await r2.send(new HeadBucketCommand({ Bucket: R2_BUCKET_NAME }));
+        r2Ok = true;
+      } catch (e) {
+        r2Error = e.message || String(e);
+      }
+    }
+    const totalRes = await db(`SELECT COUNT(*)::int AS count, COALESCE(SUM(file_size),0)::bigint AS bytes FROM submissions`);
+    const perSubjectRes = await db(
+      `SELECT s.id, s.name, COUNT(sub.id)::int AS file_count, COALESCE(SUM(sub.file_size),0)::bigint AS total_bytes
+       FROM subjects s LEFT JOIN submissions sub ON sub.subject_id = s.id
+       GROUP BY s.id ORDER BY total_bytes DESC`
+    );
+    const usedBytes = Number(totalRes.rows[0].bytes || 0);
+    res.json({
+      usedBytes,
+      quotaBytes: TOTAL_QUOTA_BYTES,
+      remainingBytes: Math.max(0, TOTAL_QUOTA_BYTES - usedBytes),
+      freezeRemainingBytes: UPLOAD_FREEZE_REMAINING_BYTES,
+      uploadsFrozen: usedBytes >= TOTAL_QUOTA_BYTES - UPLOAD_FREEZE_REMAINING_BYTES,
+      totalFiles: totalRes.rows[0].count || 0,
+      perSubject: perSubjectRes.rows.map((r) => ({ ...r, total_bytes: Number(r.total_bytes || 0) })),
+      supabaseOk: true,
+      r2Ok,
+      r2Error,
+      r2Bucket: R2_BUCKET_NAME,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Audit log (chronological)
+app.get('/api/admin/audit-logs', requireAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const { rows } = await db(
+      `SELECT a.id, a.action, a.actor_role, a.actor_name, a.student_id, a.subject_id,
+              a.submission_id, a.file_type, a.file_name, a.details, a.created_at,
+              s.name AS subject_name
+       FROM audit_logs a
+       LEFT JOIN subjects s ON s.id = a.subject_id
+       ORDER BY a.created_at DESC
+       LIMIT $1`,
+      [limit]
+    );
+    res.json({ logs: rows });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -986,11 +1259,11 @@ function buildStudentFolderName(student, used) {
   return name;
 }
 
-async function streamSubjectZip(subjectId, res) {
+async function streamSubjectZip(subjectId, res, group = null) {
   const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
   const subject = subRes.rows[0];
   if (!subject) {
-    res.status(404).json({ error: 'F?nn tap?lmad?.' });
+    res.status(404).json({ error: 'Fənn tapılmadı.' });
     return;
   }
 
@@ -999,12 +1272,12 @@ async function streamSubjectZip(subjectId, res) {
             st.id AS student_id, st.first_name, st.last_name
      FROM submissions sub
      JOIN students st ON st.id = sub.student_id
-     WHERE sub.subject_id = $1
+     WHERE sub.subject_id = $1 AND ($2::text IS NULL OR st.group_name = $2)
      ORDER BY st.last_name ASC, st.first_name ASC, sub.file_type ASC`,
-    [subjectId]
+    [subjectId, group]
   );
 
-  const zipName = `${subject.name || 'fenn'}.zip`;
+  const zipName = `${subject.name || 'fenn'}${group ? '_' + group : ''}.zip`;
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', contentDisposition(zipName));
 
@@ -1034,7 +1307,7 @@ async function streamSubjectZip(subjectId, res) {
         archive.append(buffer, { name: `${sanitizeName(subject.name)}/${folder}/${safeName}` });
       } catch (e) {
         console.warn('ZIP fayl oturuldu:', f.storage_path, e.message);
-        archive.append(`Fayl yukl?n? bilm?di: ${f.original_name}\nS?b?b: ${e.message}`, {
+        archive.append(`Fayl yüklənə bilmədi: ${f.original_name}\nSəbəb: ${e.message}`, {
           name: `${sanitizeName(subject.name)}/${folder}/_XETA.txt`,
         });
       }
@@ -1044,7 +1317,7 @@ async function streamSubjectZip(subjectId, res) {
   await archive.finalize();
 }
 
-async function streamAllZip(res) {
+async function streamAllZip(res, group = null) {
   const { rows: subjects } = await db(`SELECT id, name FROM subjects ORDER BY name ASC`);
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', contentDisposition('butun_fennler.zip'));
@@ -1064,9 +1337,9 @@ async function streamAllZip(res) {
               st.id AS student_id, st.first_name, st.last_name
        FROM submissions sub
        JOIN students st ON st.id = sub.student_id
-       WHERE sub.subject_id = $1
+       WHERE sub.subject_id = $1 AND ($2::text IS NULL OR st.group_name = $2)
        ORDER BY st.last_name ASC, st.first_name ASC`,
-      [subject.id]
+      [subject.id, group]
     );
 
     const usedFolderNames = new Set();
@@ -1091,7 +1364,7 @@ async function streamAllZip(res) {
           archive.append(buffer, { name: `${sanitizeName(subject.name)}/${folder}/${safeName}` });
         } catch (e) {
           console.warn('ZIP fayl oturuldu:', f.storage_path, e.message);
-          archive.append(`Fayl yukl?n? bilm?di: ${f.original_name}\nS?b?b: ${e.message}`, {
+          archive.append(`Fayl yüklənə bilmədi: ${f.original_name}\nSəbəb: ${e.message}`, {
             name: `${sanitizeName(subject.name)}/${folder}/_XETA.txt`,
           });
         }
@@ -1105,7 +1378,7 @@ async function streamAllZip(res) {
 // Admin: download one subject as ZIP
 app.get('/api/admin/subjects/:id/download-zip', requireAdmin, async (req, res) => {
   try {
-    await streamSubjectZip(req.params.id, res);
+    await streamSubjectZip(req.params.id, res, normalizeGroup(req.query.group));
   } catch (e) {
     console.error('ZIP error:', e);
     if (!res.headersSent) res.status(500).json({ error: e.message });
@@ -1115,7 +1388,7 @@ app.get('/api/admin/subjects/:id/download-zip', requireAdmin, async (req, res) =
 // Admin: download all subjects as ZIP
 app.get('/api/admin/download-all-zip', requireAdmin, async (req, res) => {
   try {
-    await streamAllZip(res);
+    await streamAllZip(res, normalizeGroup(req.query.group));
   } catch (e) {
     console.error('ZIP error:', e);
     if (!res.headersSent) res.status(500).json({ error: e.message });
@@ -1128,8 +1401,8 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ error: 'Fayl çox böyükdür.' });
   }
   if (err) {
-    console.error('Server x?tas?:', err);
-    return res.status(500).json({ error: err.message || 'Server x?tas? bas verdi.' });
+    console.error('Server xətası:', err);
+    return res.status(500).json({ error: err.message || 'Server xətası baş verdi.' });
   }
   next();
 });
@@ -1144,26 +1417,47 @@ app.get('/', (req, res) => {
 
 // ---------- Start ----------
 async function start() {
-  if (!DATABASE_URL) console.warn('X?B?RDARLIQ: DATABASE_URL t?yin edilm?yib.');
-  if (!R2_ENDPOINT || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY) console.warn('X?B?RDARLIQ: R2 acarlar? t?yin edilm?yib (R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).');
-  if (!ADMIN_PASSWORD) console.warn('X?B?RDARLIQ: ADMIN_PASSWORD t?yin edilm?yib.');
+  if (!DATABASE_URL) console.warn('XƏBƏRDARLIQ: DATABASE_URL təyin edilməyib.');
+  if (!R2_ENDPOINT || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY) console.warn('XƏBƏRDARLIQ: R2 açarları təyin edilməyib (R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).');
+  if (!ADMIN_PASSWORD) console.warn('XƏBƏRDARLIQ: ADMIN_PASSWORD təyin edilməyib.');
   if (!SESSION_SECRET) {
     SESSION_SECRET = crypto.randomBytes(32).toString('hex');
-    console.warn('X?B?RDARLIQ: SESSION_SECRET t?yin edilm?yib � muv?qq?ti acar istifad? olunur (restart-d? sessiyalar duballasacaq).');
+    console.warn('XƏBƏRDARLIQ: SESSION_SECRET təyin edilməyib – müvəqqəti açar istifadə olunur (restart-da sessiyalar duballasacaq).');
   }
 
-  // Make sure the star column exists on older databases too (idempotent).
-  try {
-    await db(`ALTER TABLE students ADD COLUMN IF NOT EXISTS is_starred BOOLEAN NOT NULL DEFAULT FALSE`);
-  } catch (e) {
-    console.warn('Ulduz sutunu ?lav? edilm?di:', e.message);
+  // Schema migrations for older databases (idempotent).
+  const migrations = [
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS is_starred BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS group_name TEXT",
+    "ALTER TABLE subjects ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ",
+    "ALTER TABLE subjects ADD COLUMN IF NOT EXISTS allowed_word_ext TEXT NOT NULL DEFAULT '.doc,.docx,.pdf'",
+    "ALTER TABLE subjects ADD COLUMN IF NOT EXISTS allowed_slide_ext TEXT NOT NULL DEFAULT '.ppt,.pptx,.pdf'",
+    `CREATE TABLE IF NOT EXISTS audit_logs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      action TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      actor_name TEXT,
+      student_id UUID REFERENCES students(id) ON DELETE SET NULL,
+      subject_id UUID REFERENCES subjects(id) ON DELETE SET NULL,
+      submission_id UUID,
+      file_type TEXT,
+      file_name TEXT,
+      details TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_logs_subject ON audit_logs(subject_id)",
+    "CREATE INDEX IF NOT EXISTS idx_students_group_name ON students(group_name)"
+  ];
+  for (const sql of migrations) {
+    try { await db(sql); } catch (e) { console.warn('Migration warning:', e.message); }
   }
 
   await ensureBucketExists();
 
   // Bind to 0.0.0.0 so the site is reachable from phone on the same Wi-Fi
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server is? dusdu: http://localhost:${PORT}`);
+    console.log(`Server işə düşdü: http://localhost:${PORT}`);
   });
 }
 
@@ -1176,7 +1470,7 @@ module.exports = {
 
 if (require.main === module) {
   start().catch((e) => {
-    console.error('Server baslaya bilm?di:', e);
+    console.error('Server başlaya bilmədi:', e);
     process.exit(1);
   });
 }

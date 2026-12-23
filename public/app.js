@@ -267,13 +267,14 @@
 
   // ---------- Modal / submissions ----------
   function openSubjectModal(subjectId, subjectName) {
-    state.currentSubject = { id: subjectId, name: subjectName };
+    state.currentSubject = state.subjects.find((x) => x.id === subjectId) || { id: subjectId, name: subjectName };
     modalTitle.textContent = subjectName;
     showModalNotice('');
     resetUploadUI();
     subjectModal.classList.remove('hidden');
     subjectModal.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
+    syncDeadlineUI();
     loadMySubmissions();
   }
 
@@ -345,18 +346,43 @@
   function validateFile(type, file) {
     const name = file.name || '';
     const ext = (name.includes('.') ? '.' + name.split('.').pop() : '').toLowerCase();
-    if (type === 'word') {
-      const allowed = ['.doc', '.docx', '.pdf'];
-      if (!allowed.includes(ext)) return 'Word sahəsinə yalnız .doc, .docx və ya .pdf formatında fayl yükləyə bilərsiniz.';
-    } else {
-      const allowed = ['.ppt', '.pptx', '.pdf'];
-      if (!allowed.includes(ext)) return 'Slayd yalnız .ppt, .pptx və ya .pdf formatında ola bilər.';
+    const subj = state.currentSubject || {};
+    const raw = type === 'word' ? (subj.allowed_word_ext || '.doc,.docx,.pdf') : (subj.allowed_slide_ext || '.ppt,.pptx,.pdf');
+    const allowed = String(raw).split(',').map((x) => (x.trim().startsWith('.') ? x.trim() : '.' + x.trim()).toLowerCase()).filter(Boolean);
+    if (!allowed.includes(ext)) {
+      return (type === 'word' ? 'Word sahəsinə' : 'Slayd üçün') + ' yalnız ' + allowed.join(', ') + ' formatında fayl yükləyə bilərsiniz.';
     }
     return null;
   }
 
+  function isLockedSubject() {
+    return !!state.currentSubject?.is_locked || (state.currentSubject?.deadline_at && Date.parse(state.currentSubject.deadline_at) < Date.now());
+  }
+
+  function syncDeadlineUI() {
+    const locked = isLockedSubject();
+    wordInput.disabled = locked;
+    slideInput.disabled = locked;
+    wordDeleteBtn.disabled = locked;
+    slideDeleteBtn.disabled = locked;
+    wordBtnText.textContent = locked ? 'Yükləmə bağlıdır' : 'Word yüklə';
+    slideBtnText.textContent = locked ? 'Yükləmə bağlıdır' : 'Slayd yüklə';
+    if (locked) {
+      const until = state.currentSubject?.deadline_at ? ' (' + formatDate(state.currentSubject.deadline_at) + ')' : '';
+      showModalNotice('Bu fənn üçün yükləmə müddəti bitib' + until + '.', 'error');
+    } else if (state.currentSubject?.deadline_at) {
+      showModalNotice('Son yükləmə tarixi: ' + formatDate(state.currentSubject.deadline_at), 'info');
+    }
+    const extFor = (type) => {
+      const raw = type === 'word' ? (state.currentSubject?.allowed_word_ext || '.doc,.docx,.pdf') : (state.currentSubject?.allowed_slide_ext || '.ppt,.pptx,.pdf');
+      return String(raw).split(',').map((x) => x.trim().startsWith('.') ? x.trim() : '.' + x.trim()).join(',');
+    };
+    wordInput.accept = extFor('word');
+    slideInput.accept = extFor('slide');
+  }
+
   async function uploadFile(type, file) {
-    if (!state.currentSubject) return;
+    if (!state.currentSubject || isLockedSubject()) return;
     const errMsg = validateFile(type, file);
     if (errMsg) {
       showModalNotice(errMsg, 'error');
@@ -379,19 +405,19 @@
       showToast(msg, 'success');
       showModalNotice(msg, 'success');
       await loadMySubmissions();
-      // Refresh subject counts in background
       loadSubjects();
     } catch (err) {
       showModalNotice(err.message, 'error');
       showToast(err.message, 'error');
     } finally {
       setProgress(type, false);
-      input.disabled = false;
+      input.disabled = isLockedSubject();
       input.value = '';
     }
   }
 
   async function deleteFile(type) {
+    if (isLockedSubject()) return;
     const btn = type === 'word' ? wordDeleteBtn : slideDeleteBtn;
     const id = btn.dataset.id;
     if (!id) return;

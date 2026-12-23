@@ -3,8 +3,9 @@
  * - Password login (stored in sessionStorage for this tab)
  * - Storage stats
  * - Subjects CRUD
- * - Per-subject report + ZIP + cleanup
- * - Student whitelist (single + bulk) + delete
+ * - Per-subject report + quick filters + ZIP (whole subject / subgroup) + cleanup
+ * - Student whitelist CRUD (single + bulk) + delete
+ * - Right slide-over drawer: Monitorinq, Tələbələr, Fənlər, Yaddaş, Tarixçə
  */
 (() => {
   'use strict';
@@ -12,49 +13,70 @@
   const state = {
     password: sessionStorage.getItem('admin_password') || '',
     subjects: [],
+    students: [],
+    groups: [],
     selectedSubjectId: null,
     report: null,
+    drawerOpen: false,
+    activeTab: 'monitoring',
+    monitoring: null,
+    filters: { name: '', subjectId: '', group: '', date: '' },
   };
 
+  const $ = (id) => document.getElementById(id);
+
   // ---------- Elements ----------
-  const adminLoginSection = document.getElementById('adminLoginSection');
-  const adminDashboard = document.getElementById('adminDashboard');
-  const adminLoginForm = document.getElementById('adminLoginForm');
-  const adminLoginError = document.getElementById('adminLoginError');
-  const adminLogoutBtn = document.getElementById('adminLogoutBtn');
+  const adminLoginSection = $('adminLoginSection');
+  const adminDashboard = $('adminDashboard');
+  const adminLoginForm = $('adminLoginForm');
+  const adminLoginError = $('adminLoginError');
+  const adminLogoutBtn = $('adminLogoutBtn');
 
-  const usedStorageText = document.getElementById('usedStorageText');
-  const quotaStorageText = document.getElementById('quotaStorageText');
-  const remainingStorageText = document.getElementById('remainingStorageText');
-  const storagePercentBadge = document.getElementById('storagePercentBadge');
-  const storageProgressBar = document.getElementById('storageProgressBar');
-  const storageNote = document.getElementById('storageNote');
-  const statStudents = document.getElementById('statStudents');
-  const statSubjects = document.getElementById('statSubjects');
-  const statFiles = document.getElementById('statFiles');
+  const usedStorageText = $('usedStorageText');
+  const quotaStorageText = $('quotaStorageText');
+  const remainingStorageText = $('remainingStorageText');
+  const storagePercentBadge = $('storagePercentBadge');
+  const storageProgressBar = $('storageProgressBar');
+  const storageNote = $('storageNote');
+  const statStudents = $('statStudents');
+  const statSubjects = $('statSubjects');
+  const statFiles = $('statFiles');
 
-  const addSubjectForm = document.getElementById('addSubjectForm');
-  const newSubjectName = document.getElementById('newSubjectName');
-  const subjectsAdminList = document.getElementById('subjectsAdminList');
-  const subjectsAdminEmpty = document.getElementById('subjectsAdminEmpty');
+  const addSubjectForm = $('addSubjectForm');
+  const newSubjectName = $('newSubjectName');
+  const subjectsAdminList = $('subjectsAdminList');
+  const subjectsAdminEmpty = $('subjectsAdminEmpty');
 
-  const reportTitle = document.getElementById('reportTitle');
-  const reportSubtitle = document.getElementById('reportSubtitle');
-  const reportSummary = document.getElementById('reportSummary');
-  const reportTableBody = document.getElementById('reportTableBody');
-  const reportActions = document.getElementById('reportActions');
-  const downloadSubjectZipBtn = document.getElementById('downloadSubjectZipBtn');
-  const deleteSubjectFilesBtn = document.getElementById('deleteSubjectFilesBtn');
-  const downloadAllZipBtn = document.getElementById('downloadAllZipBtn');
-  const deleteAllFilesBtn = document.getElementById('deleteAllFilesBtn');
+  const reportTitle = $('reportTitle');
+  const reportSubtitle = $('reportSubtitle');
+  const reportSummary = $('reportSummary');
+  const reportTableBody = $('reportTableBody');
+  const reportActions = $('reportActions');
+  const downloadSubjectZipBtn = $('downloadSubjectZipBtn');
+  const downloadGroupZipBtn = $('downloadGroupZipBtn');
+  const deleteSubjectFilesBtn = $('deleteSubjectFilesBtn');
+  const downloadAllZipBtn = $('downloadAllZipBtn');
+  const deleteAllFilesBtn = $('deleteAllFilesBtn');
 
-  const addStudentForm = document.getElementById('addStudentForm');
-  const bulkStudentForm = document.getElementById('bulkStudentForm');
-  const bulkStudentsInput = document.getElementById('bulkStudentsInput');
-  const bulkResult = document.getElementById('bulkResult');
-  const studentsTableBody = document.getElementById('studentsTableBody');
-  const studentCountNote = document.getElementById('studentCountNote');
-  const deleteUnstarredBtn = document.getElementById('deleteUnstarredBtn');
+  const filterName = $('filterName');
+  const filterSubject = $('filterSubject');
+  const filterGroup = $('filterGroup');
+  const filterDate = $('filterDate');
+  const clearFiltersBtn = $('clearFiltersBtn');
+
+  const addStudentForm = $('addStudentForm');
+  const bulkStudentForm = $('bulkStudentForm');
+  const bulkStudentsInput = $('bulkStudentsInput');
+  const bulkResult = $('bulkResult');
+  const studentsTableBody = $('studentsTableBody');
+  const studentCountNote = $('studentCountNote');
+  const deleteUnstarredBtn = $('deleteUnstarredBtn');
+
+  const drawerHandle = $('drawerHandle');
+  const drawerBackdrop = $('drawerBackdrop');
+  const adminDrawer = $('adminDrawer');
+  const drawerClose = $('drawerClose');
+  const drawerTabs = $('drawerTabs');
 
   // ---------- Utils ----------
   function escapeHtml(str) {
@@ -70,7 +92,8 @@
     const n = Number(bytes || 0);
     if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
-    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB';
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
   }
 
   function formatDate(iso) {
@@ -86,8 +109,24 @@
     }
   }
 
+  function localDateValue(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function toDateTimeLocal(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
   function showToast(message, type = 'info') {
-    const container = document.getElementById('toastContainer');
+    const container = $('toastContainer');
     const el = document.createElement('div');
     el.className = `toast ${type}`;
     el.textContent = message;
@@ -123,6 +162,8 @@
     adminLoginSection.classList.toggle('hidden', show);
     adminDashboard.classList.toggle('hidden', !show);
     adminLogoutBtn.classList.toggle('hidden', !show);
+    drawerHandle.classList.toggle('hidden', !show);
+    if (!show) closeDrawer();
   }
 
   async function api(path, options = {}) {
@@ -156,7 +197,6 @@
     const a = document.createElement('a');
     const href = URL.createObjectURL(blob);
     a.href = href;
-    // try to read filename from content-disposition
     const cd = res.headers.get('content-disposition') || '';
     const match = cd.match(/filename="?([^";]+)"?/i);
     a.download = match ? match[1] : (fallbackName || 'download');
@@ -166,11 +206,29 @@
     setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
 
+  async function copyToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (_) { /* fallback below */ }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    if (!ok) throw new Error('Kopyalama alınmadı.');
+  }
+
   // ---------- Auth ----------
   async function handleLogin(e) {
     e.preventDefault();
     setLoginError('');
-    const password = document.getElementById('adminPassword').value;
+    const password = $('adminPassword').value;
     if (!password) {
       setLoginError('Şifrə daxil edin.');
       return;
@@ -186,7 +244,7 @@
       setAdminPassword(password);
       showDashboard(true);
       await refreshAll();
-      document.getElementById('adminPassword').value = '';
+      $('adminPassword').value = '';
     } catch (err) {
       setLoginError(err.message);
     }
@@ -230,12 +288,67 @@
     }
   }
 
+  // ---------- Groups / select options ----------
+  async function loadGroups() {
+    try {
+      const data = await api('/api/admin/groups');
+      const fromApi = data.groups || [];
+      const fromStudents = (state.students || []).map((s) => s.group_name).filter(Boolean);
+      state.groups = Array.from(new Set([...fromApi, ...fromStudents])).sort((a, b) => a.localeCompare(b, 'az'));
+    } catch (_) {
+      state.groups = Array.from(new Set((state.students || []).map((s) => s.group_name).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'az'));
+    }
+    populateGroupSelects();
+  }
+
+  function populateGroupSelects() {
+    const currentFilter = state.filters.group;
+    const currentMon = $('monGroup')?.value || '';
+    const options = '<option value="">Bütün qruplar</option>' +
+      state.groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+    if (filterGroup) {
+      filterGroup.innerHTML = options;
+      filterGroup.value = state.groups.includes(currentFilter) ? currentFilter : '';
+      state.filters.group = filterGroup.value;
+    }
+    const monGroup = $('monGroup');
+    if (monGroup) {
+      monGroup.innerHTML = options;
+      monGroup.value = state.groups.includes(currentMon) ? currentMon : '';
+    }
+  }
+
+  function populateSubjectSelects() {
+    const options = (subjects, placeholder) =>
+      `<option value="">${placeholder}</option>` + subjects.map((s) =>
+        `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+
+    if (filterSubject) {
+      filterSubject.innerHTML = options(state.subjects, 'Seçilən fənn');
+      filterSubject.value = state.subjects.some((s) => s.id === state.filters.subjectId) ? state.filters.subjectId : '';
+    }
+    const monSubject = $('monSubject');
+    if (monSubject) {
+      const prev = monSubject.value;
+      monSubject.innerHTML = options(state.subjects, 'Fənn seçin');
+      const target = state.selectedSubjectId || prev;
+      monSubject.value = state.subjects.some((s) => s.id === target) ? target : (state.subjects[0]?.id || '');
+    }
+    const cleanupSubject = $('cleanupSubject');
+    if (cleanupSubject) {
+      const prev = cleanupSubject.value;
+      cleanupSubject.innerHTML = options(state.subjects, 'Fənn seçin');
+      cleanupSubject.value = state.subjects.some((s) => s.id === prev) ? prev : (state.subjects[0]?.id || '');
+    }
+  }
+
   // ---------- Subjects ----------
   async function loadSubjects() {
     try {
       const data = await api('/api/subjects');
       state.subjects = data.subjects || [];
       renderSubjects();
+      populateSubjectSelects();
     } catch (err) {
       subjectsAdminList.innerHTML = '';
       subjectsAdminEmpty.classList.remove('hidden');
@@ -262,7 +375,7 @@
             </div>
             <div class="subject-admin-text">
               <span class="subject-admin-name">${escapeHtml(s.name)}</span>
-              <span class="subject-admin-meta">${Number(s.file_count || 0)} sənəd · ${formatBytes(s.total_bytes || 0)}</span>
+              <span class="subject-admin-meta">${Number(s.file_count || 0)} sənəd · ${formatBytes(s.total_bytes || 0)}${s.is_locked ? ' · <span class="badge bad">Vaxt bitib</span>' : ''}</span>
             </div>
           </div>
           <div class="subject-admin-actions">
@@ -284,6 +397,7 @@
       showToast('Fənn əlavə edildi.', 'success');
       await loadSubjects();
       await loadStats();
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -302,6 +416,7 @@
       showToast('Fənn adı yeniləndi.', 'success');
       await loadSubjects();
       if (state.selectedSubjectId === id) await loadReport(id);
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -322,7 +437,7 @@
     }
   }
 
-  // ---------- Report ----------
+  // ---------- Report + quick filters ----------
   function clearReport() {
     reportTitle.textContent = 'Fənn seçin';
     reportSubtitle.textContent = 'Yuxarıdakı siyahıdan bir fənn seçin. Hər tələbənin yükləmə statusu burada görünəcək.';
@@ -335,6 +450,7 @@
   async function loadReport(subjectId) {
     state.selectedSubjectId = subjectId;
     renderSubjects(); // update active state
+    populateSubjectSelects();
     reportTitle.textContent = 'Yüklənir...';
     reportSubtitle.textContent = '';
     reportSummary.classList.add('hidden');
@@ -352,6 +468,23 @@
     }
   }
 
+  function rowMatchesFilters(r) {
+    const f = state.filters;
+    if (f.name) {
+      const q = f.name.trim().toLocaleLowerCase('az-AZ');
+      const full = `${r.firstName || ''} ${r.lastName || ''}`.toLocaleLowerCase('az-AZ');
+      if (!full.includes(q)) return false;
+    }
+    if (f.group && (r.groupName || '') !== f.group) return false;
+    if (f.date) {
+      const dates = [r.uploadedAt, r.word?.updated_at || r.word?.created_at, r.slide?.updated_at || r.slide?.created_at]
+        .filter(Boolean)
+        .map(localDateValue);
+      if (!dates.includes(f.date)) return false;
+    }
+    return true;
+  }
+
   function renderReport(data) {
     reportTitle.textContent = data.subject.name;
     reportSubtitle.textContent = 'Tələbələrin yükləmə statusu və göndərilmiş fayllar.';
@@ -359,24 +492,32 @@
     const totalStudents = data.totalStudents || 0;
     const submitted = data.submittedStudents || 0;
     const totalFiles = data.totalFiles || 0;
+    const rows = data.rows || [];
+    const visible = rows.filter(rowMatchesFilters);
+    const hasFilters = !!(state.filters.name || state.filters.group || state.filters.date);
     reportSummary.innerHTML = `
       <span class="summary-pill"><strong>${submitted}</strong> / ${totalStudents} tələbə yükləyib</span>
       <span class="summary-pill">Cəmi <strong>${totalFiles}</strong> sənəd</span>
+      ${hasFilters ? `<span class="summary-pill">Göstərilir: <strong>${visible.length}</strong> / ${rows.length}</span>` : ''}
     `;
     reportSummary.classList.remove('hidden');
     reportActions.classList.remove('hidden');
+    downloadGroupZipBtn.textContent = state.filters.group
+      ? `Yarımqrup ZIP (${state.filters.group})`
+      : 'Yarımqrup ZIP';
 
-    if (!data.rows || data.rows.length === 0) {
-      reportTableBody.innerHTML = '<tr><td colspan="5" class="table-empty">Hələ tələbə yoxdur. Əvvəlcə ağ siyahıya tələbə əlavə edin.</td></tr>';
+    if (!visible.length) {
+      reportTableBody.innerHTML = `<tr><td colspan="5" class="table-empty">${rows.length ? 'Filtrə uyğun tələbə tapılmadı.' : 'Hələ tələbə yoxdur. Əvvəlcə ağ siyahıya tələbə əlavə edin.'}</td></tr>`;
       return;
     }
 
-    reportTableBody.innerHTML = data.rows.map((r, idx) => {
+    reportTableBody.innerHTML = visible.map((r, idx) => {
       const chipClass = r.submittedCount === 2 ? 'good' : r.submittedCount === 1 ? 'mid' : 'bad';
+      const nameCell = `<strong>${escapeHtml(r.lastName)}</strong> ${escapeHtml(r.firstName)}${r.groupName ? ` <span class="badge info">${escapeHtml(r.groupName)}</span>` : ''}`;
       return `
         <tr>
           <td class="col-num">${idx + 1}</td>
-          <td><strong>${escapeHtml(r.lastName)}</strong> ${escapeHtml(r.firstName)}</td>
+          <td>${nameCell}</td>
           <td><span class="status-chip ${chipClass}">${escapeHtml(r.status)}</span></td>
           <td>${renderFileCell(r.word)}</td>
           <td>${renderFileCell(r.slide)}</td>
@@ -384,7 +525,6 @@
       `;
     }).join('');
 
-    // Wire file actions
     reportTableBody.querySelectorAll('[data-file-action]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const action = btn.getAttribute('data-file-action');
@@ -413,11 +553,9 @@
     `;
   }
 
-  async function handleAdminFileDownload(id, name) {
+  async function handleAdminFileDownload(id) {
     try {
-      // get signed url then open
       const data = await api(`/api/admin/submissions/${encodeURIComponent(id)}/download`);
-      // Open in new tab (signed URL)
       window.open(data.url, '_blank', 'noopener');
     } catch (err) {
       showToast(err.message, 'error');
@@ -432,6 +570,7 @@
       if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
       await loadStats();
       await loadSubjects();
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -442,13 +581,39 @@
     try {
       downloadSubjectZipBtn.disabled = true;
       downloadSubjectZipBtn.textContent = 'Hazırlanır...';
-      await downloadProtectedFile(`/api/admin/subjects/${encodeURIComponent(state.selectedSubjectId)}/download-zip`, 'fenn.zip');
+      const subject = state.subjects.find((s) => s.id === state.selectedSubjectId);
+      await downloadProtectedFile(
+        `/api/admin/subjects/${encodeURIComponent(state.selectedSubjectId)}/download-zip`,
+        `${subject?.name || 'fenn'}.zip`
+      );
       showToast('ZIP yüklənir.', 'success');
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
       downloadSubjectZipBtn.disabled = false;
       downloadSubjectZipBtn.textContent = 'Fənni ZIP yüklə';
+    }
+  }
+
+  async function downloadGroupZip() {
+    if (!state.selectedSubjectId) return;
+    const group = state.filters.group;
+    if (!group) {
+      showToast('Əvvəlcə "Yarımqrup" filtrindən bir qrup seçin.', 'info');
+      return;
+    }
+    try {
+      downloadGroupZipBtn.disabled = true;
+      downloadGroupZipBtn.textContent = 'Hazırlanır...';
+      const subject = state.subjects.find((s) => s.id === state.selectedSubjectId);
+      const url = `/api/admin/subjects/${encodeURIComponent(state.selectedSubjectId)}/download-zip?group=${encodeURIComponent(group)}`;
+      await downloadProtectedFile(url, `${subject?.name || 'fenn'}_${group}.zip`);
+      showToast(`${group} yarımqrupu üçün ZIP yüklənir.`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      downloadGroupZipBtn.disabled = false;
+      downloadGroupZipBtn.textContent = group ? `Yarımqrup ZIP (${group})` : 'Yarımqrup ZIP';
     }
   }
 
@@ -495,13 +660,14 @@
 
   // ---------- Students (whitelist) ----------
   async function loadStudents() {
-    studentsTableBody.innerHTML = '<tr><td colspan="6" class="table-empty">Yüklənir...</td></tr>';
+    studentsTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">Yüklənir...</td></tr>';
     try {
       const data = await api('/api/admin/students');
-      const students = data.students || [];
-      renderStudents(students);
+      state.students = data.students || [];
+      renderStudents(state.students);
+      renderDrawerStudents();
     } catch (err) {
-      studentsTableBody.innerHTML = `<tr><td colspan="6" class="table-empty">${escapeHtml(err.message)}</td></tr>`;
+      studentsTableBody.innerHTML = `<tr><td colspan="7" class="table-empty">${escapeHtml(err.message)}</td></tr>`;
     }
   }
 
@@ -509,7 +675,7 @@
     const starredCount = students.filter((s) => s.is_starred).length;
     studentCountNote.textContent = `${students.length} tələbə · ${starredCount} ulduzlu (qorunur)`;
     if (!students.length) {
-      studentsTableBody.innerHTML = '<tr><td colspan="6" class="table-empty">Hələ tələbə əlavə edilməyib.</td></tr>';
+      studentsTableBody.innerHTML = '<tr><td colspan="7" class="table-empty">Hələ tələbə əlavə edilməyib.</td></tr>';
       return;
     }
     studentsTableBody.innerHTML = students.map((s, idx) => {
@@ -520,6 +686,7 @@
         <td class="col-num">${idx + 1}</td>
         <td>${escapeHtml(s.first_name)}</td>
         <td>${escapeHtml(s.last_name)}</td>
+        <td>${s.group_name ? `<span class="badge info">${escapeHtml(s.group_name)}</span>` : '<span class="muted">—</span>'}</td>
         <td>
           <button class="star-btn ${isStarred ? 'is-starred' : ''}" type="button"
             data-student-star="${escapeHtml(s.id)}"
@@ -549,8 +716,10 @@
   }
 
   async function toggleStudentStar(btn) {
-    const id = btn.getAttribute('data-student-star');
-    const nextStarred = btn.getAttribute('data-starred') !== '1';
+    await toggleStudentStarById(btn.getAttribute('data-student-star'), btn.getAttribute('data-starred') !== '1');
+  }
+
+  async function toggleStudentStarById(id, nextStarred) {
     try {
       await api(`/api/admin/students/${encodeURIComponent(id)}/star`, {
         method: 'PATCH',
@@ -558,6 +727,7 @@
       });
       showToast(nextStarred ? 'Tələbə ulduzlandı (qorunur).' : 'Ulduz silindi.', 'success');
       await loadStudents();
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -565,9 +735,10 @@
 
   async function addStudent(e) {
     e.preventDefault();
-    const firstName = document.getElementById('stuFirstName').value.trim();
-    const lastName = document.getElementById('stuLastName').value.trim();
-    const fin = document.getElementById('stuFin').value.trim();
+    const firstName = $('stuFirstName').value.trim();
+    const lastName = $('stuLastName').value.trim();
+    const fin = $('stuFin').value.trim();
+    const groupName = $('stuGroup').value.trim();
     if (!firstName || !lastName || !fin) {
       showToast('Ad, soyad və FİN kodu doldurun.', 'error');
       return;
@@ -575,13 +746,15 @@
     try {
       await api('/api/admin/students', {
         method: 'POST',
-        body: JSON.stringify({ firstName, lastName, fin, starred: document.getElementById('stuStarred').checked }),
+        body: JSON.stringify({ firstName, lastName, fin, groupName, starred: $('stuStarred').checked }),
       });
       addStudentForm.reset();
       showToast('Tələbə əlavə edildi.', 'success');
       await loadStudents();
+      await loadGroups();
       await loadStats();
       if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -612,8 +785,10 @@
       if (data.added > 0) {
         bulkStudentsInput.value = '';
         await loadStudents();
+        await loadGroups();
         await loadStats();
         if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
+        await refreshDrawerData();
       }
     } catch (err) {
       showToast(err.message, 'error');
@@ -626,8 +801,10 @@
       await api(`/api/admin/students/${encodeURIComponent(id)}`, { method: 'DELETE' });
       showToast('Tələbə silindi.', 'success');
       await loadStudents();
+      await loadGroups();
       await loadStats();
       if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -639,16 +816,418 @@
       const data = await api('/api/admin/students/unstarred', { method: 'DELETE' });
       showToast(`${data.deleted || 0} tələbə silindi; ${data.filesDeleted || 0} fayl təmizləndi.`, 'success');
       await loadStudents();
+      await loadGroups();
       await loadStats();
       if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
+      await refreshDrawerData();
     } catch (err) {
       showToast(err.message, 'error');
     }
   }
 
+  // ---------- Drawer: open / close / tabs ----------
+  function openDrawer(tabName) {
+    state.drawerOpen = true;
+    drawerBackdrop.classList.remove('hidden');
+    adminDrawer.classList.remove('hidden');
+    adminDrawer.setAttribute('aria-hidden', 'false');
+    requestAnimationFrame(() => adminDrawer.classList.add('open'));
+    document.body.style.overflow = 'hidden';
+    activateTab(tabName || state.activeTab);
+    drawerClose.focus();
+  }
+
+  function closeDrawer() {
+    if (!state.drawerOpen) return;
+    state.drawerOpen = false;
+    adminDrawer.classList.remove('open');
+    adminDrawer.setAttribute('aria-hidden', 'true');
+    drawerBackdrop.classList.add('hidden');
+    document.body.style.overflow = '';
+    setTimeout(() => {
+      if (!state.drawerOpen) adminDrawer.classList.add('hidden');
+    }, 250);
+  }
+
+  function activateTab(tabName) {
+    if (!tabName) return;
+    state.activeTab = tabName;
+    drawerTabs.querySelectorAll('.drawer-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    });
+    adminDrawer.querySelectorAll('.drawer-pane').forEach((pane) => {
+      pane.classList.toggle('active', pane.dataset.pane === tabName);
+    });
+    loadTabData(tabName);
+  }
+
+  function loadTabData(tabName) {
+    if (tabName === 'monitoring') loadMonitoring();
+    else if (tabName === 'students') renderDrawerStudents();
+    else if (tabName === 'subjects') renderDrawerSubjects();
+    else if (tabName === 'storage') loadStorageStatus();
+    else if (tabName === 'audit') loadAuditLogs();
+  }
+
+  async function refreshDrawerData() {
+    if (!state.drawerOpen) return;
+    loadTabData(state.activeTab);
+  }
+
+  // ---------- Drawer: Monitorinq ----------
+  async function loadMonitoring() {
+    const monSubject = $('monSubject');
+    const monGroup = $('monGroup');
+    const list = $('monList');
+    const summary = $('monSummary');
+    populateSubjectSelects();
+    populateGroupSelects();
+    if (!state.subjects.length) {
+      summary.textContent = '';
+      list.innerHTML = '<div class="drawer-item muted-note">Hələ fənn əlavə edilməyib.</div>';
+      return;
+    }
+    const subjectId = monSubject.value || state.selectedSubjectId || state.subjects[0].id;
+    const group = monGroup.value || '';
+    list.innerHTML = '<div class="drawer-item muted-note">Yüklənir...</div>';
+    try {
+      const params = new URLSearchParams({ subjectId });
+      if (group) params.set('group', group);
+      const data = await api(`/api/admin/monitoring?${params}`);
+      state.monitoring = data;
+      summary.textContent = `${data.uploadedCount} yükləyib · ${data.pendingCount} gözlənilir`;
+      if (!data.students.length) {
+        list.innerHTML = '<div class="drawer-item muted-note">Bu seçimə uyğun tələbə yoxdur.</div>';
+        return;
+      }
+      list.innerHTML = data.students.map((s) => `
+        <div class="drawer-item">
+          <div class="mon-row">
+            <div class="mon-row-left">
+              <span class="mon-dot ${s.uploaded ? 'done' : 'pending'}"></span>
+              <span class="drawer-item-title">${escapeHtml(s.lastName)} ${escapeHtml(s.firstName)}</span>
+              ${s.groupName ? `<span class="badge info">${escapeHtml(s.groupName)}</span>` : ''}
+            </div>
+            ${s.uploaded
+              ? `<span class="mon-date">${escapeHtml(formatDate(s.uploadedAt))}</span>`
+              : '<span class="badge bad">Gözlənilir</span>'}
+          </div>
+          ${s.uploaded ? `<div class="drawer-item-meta">${[s.word?.originalName, s.slide?.originalName].filter(Boolean).map(escapeHtml).join(' · ')}</div>` : ''}
+        </div>
+      `).join('');
+    } catch (err) {
+      state.monitoring = null;
+      summary.textContent = '';
+      list.innerHTML = `<div class="drawer-item muted-note">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function copyPendingNames() {
+    const data = state.monitoring;
+    if (!data) {
+      showToast('Əvvəlcə monitorinq məlumatını yükləyin.', 'info');
+      return;
+    }
+    const pending = (data.students || []).filter((s) => !s.uploaded);
+    if (!pending.length) {
+      showToast('Yükləməyən tələbə yoxdur.', 'info');
+      return;
+    }
+    const text = pending.map((s) => [s.lastName, s.firstName, s.groupName].filter(Boolean).join(' ')).join('\n');
+    try {
+      await copyToClipboard(text);
+      showToast(`${pending.length} tələbənin adı kopyalandı.`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  // ---------- Drawer: Tələbə CRUD ----------
+  function resetDrawerStudentForm() {
+    $('drawerStudentForm').reset();
+    $('editStudentId').value = '';
+    $('drawerStuSubmit').textContent = 'Tələbə əlavə et';
+  }
+
+  function startEditStudent(id) {
+    const s = (state.students || []).find((x) => x.id === id);
+    if (!s) return;
+    $('editStudentId').value = s.id;
+    $('drawerStuFirst').value = s.first_name || '';
+    $('drawerStuLast').value = s.last_name || '';
+    $('drawerStuFin').value = '';
+    $('drawerStuFin').placeholder = 'Dəyişmək üçün yeni FİN yazın';
+    $('drawerStuGroup').value = s.group_name || '';
+    $('drawerStuStarred').checked = !!s.is_starred;
+    $('drawerStuSubmit').textContent = 'Yenilə';
+    $('drawerStuFirst').focus();
+  }
+
+  async function submitDrawerStudent(e) {
+    e.preventDefault();
+    const editId = $('editStudentId').value;
+    const payload = {
+      firstName: $('drawerStuFirst').value.trim(),
+      lastName: $('drawerStuLast').value.trim(),
+      fin: $('drawerStuFin').value.trim(),
+      groupName: $('drawerStuGroup').value.trim(),
+      starred: $('drawerStuStarred').checked,
+    };
+    if (!payload.firstName || !payload.lastName || (!editId && !payload.fin)) {
+      showToast('Ad, soyad və (yeni əlavədə) FİN kod doldurun.', 'error');
+      return;
+    }
+    try {
+      if (editId) {
+        await api(`/api/admin/students/${encodeURIComponent(editId)}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        showToast('Tələbə yeniləndi.', 'success');
+      } else {
+        await api('/api/admin/students', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Tələbə əlavə edildi.', 'success');
+      }
+      resetDrawerStudentForm();
+      $('drawerStuFin').placeholder = 'Yeni FİN və ya boş saxla';
+      await loadStudents();
+      await loadGroups();
+      await loadStats();
+      if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
+      await refreshDrawerData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function submitDrawerBulk(e) {
+    e.preventDefault();
+    const lines = $('drawerBulkInput').value.trim();
+    if (!lines) {
+      showToast('Siyahı boşdur.', 'error');
+      return;
+    }
+    try {
+      const data = await api('/api/admin/students/bulk', { method: 'POST', body: JSON.stringify({ lines }) });
+      showToast(`Toplu əlavə: ${data.added} əlavə, ${data.skipped} keçildi.`, data.added > 0 ? 'success' : 'info');
+      if (data.added > 0) {
+        $('drawerBulkInput').value = '';
+        await loadStudents();
+        await loadGroups();
+        await loadStats();
+        if (state.selectedSubjectId) await loadReport(state.selectedSubjectId);
+        await refreshDrawerData();
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderDrawerStudents() {
+    const list = $('drawerStudentsList');
+    const students = state.students || [];
+    if (!students.length) {
+      list.innerHTML = '<div class="drawer-item muted-note">Hələ tələbə yoxdur.</div>';
+      return;
+    }
+    list.innerHTML = students.map((s) => `
+      <div class="drawer-item" data-student-id="${escapeHtml(s.id)}">
+        <div class="drawer-item-head">
+          <span class="drawer-item-title">${escapeHtml(s.first_name)} ${escapeHtml(s.last_name)}</span>
+          <span>
+            ${s.group_name ? `<span class="badge info">${escapeHtml(s.group_name)}</span> ` : ''}
+            ${s.is_starred ? '<span class="badge warn">★ Qorunur</span>' : ''}
+          </span>
+        </div>
+        <div class="drawer-item-actions">
+          <button class="btn btn-ghost btn-small" type="button" data-drawer-stu-action="edit" data-id="${escapeHtml(s.id)}">Redaktə</button>
+          <button class="btn btn-ghost btn-small" type="button" data-drawer-stu-action="star" data-id="${escapeHtml(s.id)}" data-starred="${s.is_starred ? '1' : '0'}">${s.is_starred ? 'Ulduzu sil' : 'Ulduzla'}</button>
+          <button class="btn btn-danger-soft btn-small" type="button" data-drawer-stu-action="delete" data-id="${escapeHtml(s.id)}" data-name="${escapeHtml(s.first_name + ' ' + s.last_name)}">Sil</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  // ---------- Drawer: Fənlər / Deadline / Formatlar ----------
+  async function submitDrawerSubject(e) {
+    e.preventDefault();
+    const name = $('drawerNewSubject').value.trim();
+    if (!name) return;
+    try {
+      await api('/api/admin/subjects', { method: 'POST', body: JSON.stringify({ name }) });
+      $('drawerNewSubject').value = '';
+      showToast('Fənn əlavə edildi.', 'success');
+      await loadSubjects();
+      await loadStats();
+      await refreshDrawerData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderDrawerSubjects() {
+    const list = $('drawerSubjectsList');
+    const subjects = state.subjects || [];
+    if (!subjects.length) {
+      list.innerHTML = '<div class="drawer-item muted-note">Hələ fənn yoxdur.</div>';
+      return;
+    }
+    list.innerHTML = subjects.map((s) => `
+      <div class="drawer-item" data-subject-settings="${escapeHtml(s.id)}">
+        <div class="drawer-item-head">
+          <span class="drawer-item-title">${escapeHtml(s.name)}</span>
+          ${s.is_locked ? '<span class="badge bad">Vaxt bitib</span>' : (s.deadline_at ? '<span class="badge info">Aktiv</span>' : '')}
+        </div>
+        <div class="settings-grid">
+          <label class="field"><span class="label">Deadline</span>
+            <input class="input" type="datetime-local" data-setting="deadline" value="${escapeHtml(toDateTimeLocal(s.deadline_at))}" />
+          </label>
+          <label class="field"><span class="label">Word formatları</span>
+            <input class="input" type="text" data-setting="word" value="${escapeHtml(s.allowed_word_ext || '.doc,.docx,.pdf')}" placeholder=".doc,.docx,.pdf" />
+          </label>
+          <label class="field"><span class="label">Slayd formatları</span>
+            <input class="input" type="text" data-setting="slide" value="${escapeHtml(s.allowed_slide_ext || '.ppt,.pptx,.pdf')}" placeholder=".ppt,.pptx,.pdf" />
+          </label>
+        </div>
+        <div class="drawer-item-actions">
+          <button class="btn btn-primary btn-small" type="button" data-subject-action="save" data-id="${escapeHtml(s.id)}">Tənzimləmələri saxla</button>
+          <button class="btn btn-ghost btn-small" type="button" data-subject-action="clear-deadline" data-id="${escapeHtml(s.id)}">Deadline-ı sil</button>
+          <button class="btn btn-danger-soft btn-small" type="button" data-subject-action="delete" data-id="${escapeHtml(s.id)}" data-name="${escapeHtml(s.name)}">Fənnə sil</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function saveSubjectSettings(id, clearDeadlineOnly = false) {
+    const box = $('drawerSubjectsList').querySelector(`[data-subject-settings="${CSS.escape(id)}"]`);
+    if (!box) return;
+    const rawDeadline = box.querySelector('[data-setting="deadline"]').value;
+    const payload = {
+      deadlineAt: clearDeadlineOnly ? null : (rawDeadline ? new Date(rawDeadline).toISOString() : null),
+    };
+    if (!clearDeadlineOnly) {
+      payload.allowedWordExt = box.querySelector('[data-setting="word"]').value.trim();
+      payload.allowedSlideExt = box.querySelector('[data-setting="slide"]').value.trim();
+    }
+    try {
+      await api(`/api/admin/subjects/${encodeURIComponent(id)}/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      showToast(clearDeadlineOnly ? 'Deadline silindi.' : 'Fənn tənzimləmələri saxlanıldı.', 'success');
+      await loadSubjects();
+      if (state.selectedSubjectId === id) await loadReport(id);
+      await refreshDrawerData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  // ---------- Drawer: Yaddaş və Sistem Statusu ----------
+  async function loadStorageStatus() {
+    const box = $('storageStatusBox');
+    const breakdown = $('storageSubjectBreakdown');
+    box.textContent = 'Yüklənir...';
+    try {
+      const data = await api('/api/admin/storage-status');
+      const used = Number(data.usedBytes || 0);
+      const quota = Number(data.quotaBytes || 0);
+      const pct = quota > 0 ? Math.min(100, (used / quota) * 100) : 0;
+      box.innerHTML = `
+        <h4>${formatBytes(used)} / ${formatBytes(quota)}</h4>
+        <div class="progress-bar" aria-label="Yaddaş istifadəsi">
+          <div class="progress-bar-fill ${pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : ''}" style="width: ${pct}%"></div>
+        </div>
+        <div class="storage-line"><span>Qalıq yer</span><strong>${formatBytes(data.remainingBytes || 0)}</strong></div>
+        <div class="storage-line"><span>Fayl sayı</span><strong>${data.totalFiles || 0}</strong></div>
+        <div class="storage-line"><span>Yükləmə dondurulma həddi</span><strong>${formatBytes(data.freezeRemainingBytes || 0)} qalıqda</strong></div>
+        <div class="status-flags">
+          <span class="badge ${data.r2Ok ? 'good' : 'bad'}">Cloudflare R2: ${data.r2Ok ? 'OK' : 'Xəta'}</span>
+          <span class="badge ${data.supabaseOk ? 'good' : 'bad'}">Supabase DB: ${data.supabaseOk ? 'OK' : 'Xəta'}</span>
+          ${data.uploadsFrozen ? '<span class="badge warn">Yükləmə dayandırılıb</span>' : ''}
+        </div>
+        ${data.r2Error ? `<p class="muted-note">${escapeHtml(data.r2Error)}</p>` : ''}
+      `;
+      const perSubject = data.perSubject || [];
+      breakdown.innerHTML = perSubject.length
+        ? perSubject.map((s) => `
+            <div class="drawer-item">
+              <div class="drawer-item-head">
+                <span class="drawer-item-title">${escapeHtml(s.name)}</span>
+                <strong>${formatBytes(s.total_bytes || 0)}</strong>
+              </div>
+              <div class="drawer-item-meta">${s.file_count || 0} fayl</div>
+            </div>
+          `).join('')
+        : '<div class="drawer-item muted-note">Fənn yoxdur.</div>';
+      populateSubjectSelects();
+    } catch (err) {
+      box.innerHTML = `<div class="muted-note">${escapeHtml(err.message)}</div>`;
+      breakdown.innerHTML = '';
+    }
+  }
+
+  async function cleanupOldSubject() {
+    const id = $('cleanupSubject').value;
+    const subject = (state.subjects || []).find((s) => s.id === id);
+    if (!id || !subject) {
+      showToast('Təmizlənəcək fənn seçin.', 'info');
+      return;
+    }
+    if (!confirm(`"${subject.name}" fənninə aid BÜTÜN fayllar Cloudflare R2 və Supabase bazasından silinsin?`)) return;
+    if (!confirm('Bu əməliyyat geri qaytarılmır. Davam edilsin?')) return;
+    try {
+      const data = await api(`/api/admin/subjects/${encodeURIComponent(id)}/submissions`, { method: 'DELETE' });
+      showToast(`${data.deleted || 0} fayl R2 və bazadan silindi.`, 'success');
+      await refreshAll();
+      if (state.selectedSubjectId === id) await loadReport(id);
+      await loadStorageStatus();
+      await loadAuditLogs();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  // ---------- Drawer: Əməliyyat Tarixçəsi ----------
+  async function loadAuditLogs() {
+    const list = $('auditList');
+    list.innerHTML = '<div class="drawer-item muted-note">Yüklənir...</div>';
+    try {
+      const data = await api('/api/admin/audit-logs?limit=100');
+      const logs = data.logs || [];
+      if (!logs.length) {
+        list.innerHTML = '<div class="drawer-item muted-note">Hələ əməliyyat qeydi yoxdur.</div>';
+        return;
+      }
+      const labels = {
+        upload: 'Yükləndi', replace: 'Əvəzləndi', delete: 'Tələbə sildi',
+        admin_delete: 'Admin sildi', cleanup: 'Təmizləndi',
+        student_add: 'Tələbə əlavə', student_delete: 'Tələbə silindi',
+        student_star: 'Ulduz dəyişdi', subject_settings: 'Fənn tənzimləməsi',
+        subject_delete: 'Fənn silindi',
+      };
+      list.innerHTML = logs.map((l) => `
+        <div class="drawer-item audit-item" data-role="${escapeHtml(l.actor_role)}">
+          <div class="drawer-item-head">
+            <span class="badge ${l.actor_role === 'admin' ? 'warn' : 'good'}">${escapeHtml(labels[l.action] || l.action)}</span>
+            <span class="drawer-item-meta">${escapeHtml(formatDate(l.created_at))}</span>
+          </div>
+          <div class="drawer-item-meta" style="margin-top: 6px;">
+            ${escapeHtml(l.actor_name || l.actor_role || '')}
+            ${l.subject_name ? ` · ${escapeHtml(l.subject_name)}` : ''}
+            ${l.file_name ? ` · ${escapeHtml(l.file_name)}` : ''}
+            ${l.details ? ` · ${escapeHtml(l.details)}` : ''}
+          </div>
+        </div>
+      `).join('');
+    } catch (err) {
+      list.innerHTML = `<div class="drawer-item muted-note">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
   // ---------- Wiring ----------
   function bindEvents() {
-    document.getElementById('year').textContent = String(new Date().getFullYear());
+    $('year').textContent = String(new Date().getFullYear());
     adminLoginForm.addEventListener('submit', handleLogin);
     adminLogoutBtn.addEventListener('click', logout);
 
@@ -671,35 +1250,109 @@
     });
 
     downloadSubjectZipBtn.addEventListener('click', downloadSubjectZip);
+    downloadGroupZipBtn.addEventListener('click', downloadGroupZip);
     deleteSubjectFilesBtn.addEventListener('click', deleteSubjectFiles);
     downloadAllZipBtn.addEventListener('click', downloadAllZip);
     deleteAllFilesBtn.addEventListener('click', deleteAllFiles);
 
+    filterName.addEventListener('input', () => {
+      state.filters.name = filterName.value;
+      if (state.report) renderReport(state.report);
+    });
+    filterSubject.addEventListener('change', () => {
+      state.filters.subjectId = filterSubject.value;
+      if (state.filters.subjectId) loadReport(state.filters.subjectId);
+    });
+    filterGroup.addEventListener('change', () => {
+      state.filters.group = filterGroup.value;
+      if (state.report) renderReport(state.report);
+    });
+    filterDate.addEventListener('change', () => {
+      state.filters.date = filterDate.value;
+      if (state.report) renderReport(state.report);
+    });
+    clearFiltersBtn.addEventListener('click', () => {
+      state.filters = { name: '', subjectId: '', group: '', date: '' };
+      filterName.value = '';
+      filterSubject.value = '';
+      filterGroup.value = '';
+      filterDate.value = '';
+      if (state.report) renderReport(state.report);
+    });
+
     addStudentForm.addEventListener('submit', addStudent);
     bulkStudentForm.addEventListener('submit', bulkAddStudents);
     deleteUnstarredBtn.addEventListener('click', deleteUnstarredStudents);
+
+    // Drawer
+    drawerHandle.addEventListener('click', () => openDrawer(state.activeTab));
+    drawerClose.addEventListener('click', closeDrawer);
+    drawerBackdrop.addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.drawerOpen) closeDrawer();
+    });
+    drawerTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('.drawer-tab');
+      if (btn) activateTab(btn.dataset.tab);
+    });
+
+    $('monSubject').addEventListener('change', loadMonitoring);
+    $('monGroup').addEventListener('change', loadMonitoring);
+    $('monCopyPendingBtn').addEventListener('click', copyPendingNames);
+
+    $('drawerStudentForm').addEventListener('submit', submitDrawerStudent);
+    $('drawerStuReset').addEventListener('click', () => {
+      resetDrawerStudentForm();
+      $('drawerStuFin').placeholder = 'Yeni FİN və ya boş saxla';
+    });
+    $('drawerBulkForm').addEventListener('submit', submitDrawerBulk);
+    $('drawerStudentsList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-drawer-stu-action]');
+      if (!btn) return;
+      const action = btn.dataset.drawerStuAction;
+      const id = btn.dataset.id;
+      if (action === 'edit') startEditStudent(id);
+      else if (action === 'star') toggleStudentStarById(id, btn.dataset.starred !== '1');
+      else if (action === 'delete') {
+        const s = (state.students || []).find((x) => x.id === id);
+        deleteStudent(id, btn.dataset.name || (s ? `${s.first_name} ${s.last_name}` : 'Tələbə'));
+      }
+    });
+
+    $('drawerSubjectForm').addEventListener('submit', submitDrawerSubject);
+    $('drawerSubjectsList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-subject-action]');
+      if (!btn) return;
+      const action = btn.dataset.subjectAction;
+      if (action === 'save') saveSubjectSettings(btn.dataset.id, false);
+      else if (action === 'clear-deadline') saveSubjectSettings(btn.dataset.id, true);
+      else if (action === 'delete') deleteSubject(btn.dataset.id, btn.dataset.name);
+    });
+
+    $('cleanupOldSubjectBtn').addEventListener('click', cleanupOldSubject);
+    $('auditRefreshBtn').addEventListener('click', loadAuditLogs);
   }
 
   async function refreshAll() {
     await Promise.all([loadStats(), loadSubjects(), loadStudents()]);
+    await loadGroups();
     // If a subject was selected, refresh its report too
     if (state.selectedSubjectId) {
       const stillExists = state.subjects.some((s) => s.id === state.selectedSubjectId);
       if (stillExists) await loadReport(state.selectedSubjectId);
       else { state.selectedSubjectId = null; clearReport(); }
     }
+    await refreshDrawerData();
   }
 
   async function init() {
     bindEvents();
     if (isAuthed()) {
-      // Verify password still valid
       try {
         await api('/api/admin/stats');
         showDashboard(true);
         await refreshAll();
       } catch (err) {
-        // Invalid/expired session password
         setAdminPassword('');
         showDashboard(false);
       }
