@@ -13,6 +13,8 @@
     subjects: [],
     currentSubject: null,
     currentSubmissions: [], // for current subject
+    topicData: null,
+    selectedTopicId: null,
   };
 
   // ---------- Elements ----------
@@ -44,6 +46,15 @@
   const slideBtnText = document.getElementById('slideBtnText');
   const wordProgress = document.getElementById('wordProgress');
   const slideProgress = document.getElementById('slideProgress');
+
+  // Referat topics
+  const topicSection = document.getElementById('topicSection');
+  const topicChosenBox = document.getElementById('topicChosenBox');
+  const topicList = document.getElementById('topicList');
+  const topicError = document.getElementById('topicError');
+  const topicConfirmWrap = document.getElementById('topicConfirmWrap');
+  const topicConfirmBtn = document.getElementById('topicConfirmBtn');
+  const topicRefreshBtn = document.getElementById('topicRefreshBtn');
 
   // ---------- Utils ----------
   function loadStudent() {
@@ -275,7 +286,9 @@
     subjectModal.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
     syncDeadlineUI();
+    resetTopicUI();
     loadMySubmissions();
+    loadTopics();
   }
 
   function closeModal() {
@@ -284,7 +297,10 @@
     document.body.style.overflow = '';
     state.currentSubject = null;
     state.currentSubmissions = [];
+    state.topicData = null;
+    state.selectedTopicId = null;
     resetUploadUI();
+    resetTopicUI();
     // clear file inputs
     wordInput.value = '';
     slideInput.value = '';
@@ -295,6 +311,121 @@
     setFileStatus('slide', null);
     setProgress('word', false);
     setProgress('slide', false);
+  }
+
+  function resetTopicUI() {
+    topicSection.classList.add('hidden');
+    topicChosenBox.classList.add('hidden');
+    topicChosenBox.innerHTML = '';
+    topicList.innerHTML = '';
+    topicError.classList.add('hidden');
+    topicError.textContent = '';
+    topicConfirmWrap.classList.add('hidden');
+    topicConfirmBtn.disabled = true;
+  }
+
+  function showTopicError(msg) {
+    if (!msg) {
+      topicError.classList.add('hidden');
+      topicError.textContent = '';
+      return;
+    }
+    topicError.textContent = msg;
+    topicError.classList.remove('hidden');
+  }
+
+  async function loadTopics() {
+    if (!state.currentSubject) return;
+    try {
+      const data = await api(`/api/topics?subjectId=${encodeURIComponent(state.currentSubject.id)}`);
+      state.topicData = data;
+      state.selectedTopicId = data.myTopic ? String(data.myTopic.id) : null;
+      renderTopics();
+    } catch (err) {
+      if (err.status === 401) {
+        showTopicError('Mövzu seçmək üçün yenidən daxil olun.');
+      } else {
+        showTopicError(err.message);
+      }
+    }
+  }
+
+  function renderTopics() {
+    const data = state.topicData;
+    if (!data || !data.topics || !data.topics.length) {
+      topicSection.classList.add('hidden');
+      return;
+    }
+    topicSection.classList.remove('hidden');
+    showTopicError('');
+
+    if (data.myTopic) {
+      topicChosenBox.innerHTML = `
+        <strong>Sizin seçdiyiniz referat: #${Number(data.myTopic.topic_number)} - ${escapeHtml(data.myTopic.topic_title)}</strong>
+        <span class="topic-chosen-date">${formatDate(data.myTopic.selected_at)}</span>
+      `;
+      topicChosenBox.classList.remove('hidden');
+      topicConfirmWrap.classList.add('hidden');
+      topicConfirmBtn.disabled = true;
+    } else {
+      topicChosenBox.classList.add('hidden');
+      topicConfirmWrap.classList.remove('hidden');
+      topicConfirmBtn.disabled = !state.selectedTopicId;
+      topicConfirmBtn.textContent = state.selectedTopicId ? 'Seçimi təsdiqlə' : 'Mövzu seçin';
+    }
+
+    topicList.innerHTML = data.topics.map((t) => {
+      const isMine = !!t.mine;
+      const disabled = t.selected || !!data.myTopic;
+      const active = state.selectedTopicId === String(t.id);
+      const cls = [
+        'topic-row',
+        isMine ? 'is-mine' : '',
+        t.selected && !isMine ? 'is-taken' : '',
+        active ? 'is-active' : '',
+      ].filter(Boolean).join(' ');
+      const status = isMine
+        ? '<span class="badge good">Sizin seçiminiz</span>'
+        : t.selected
+          ? '<span class="badge bad">Tutulub</span>'
+          : '<span class="badge">Boşdur</span>';
+      return `
+        <button class="${cls}" type="button" data-topic-id="${escapeHtml(t.id)}" ${disabled ? 'disabled' : ''}>
+          <span class="topic-num">#${Number(t.topic_number)}</span>
+          <span class="topic-title">${escapeHtml(t.topic_title)}</span>
+          ${status}
+        </button>
+      `;
+    }).join('');
+
+    topicList.querySelectorAll('[data-topic-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        state.selectedTopicId = btn.getAttribute('data-topic-id');
+        renderTopics();
+      });
+    });
+  }
+
+  async function confirmTopicSelection() {
+    if (!state.currentSubject || !state.selectedTopicId || state.topicData?.myTopic) return;
+    showTopicError('');
+    topicConfirmBtn.disabled = true;
+    topicConfirmBtn.textContent = 'Təsdiqlənir...';
+    try {
+      await api('/api/topics/select', {
+        method: 'POST',
+        body: JSON.stringify({ topicId: state.selectedTopicId, subjectId: state.currentSubject.id }),
+      });
+      showToast('Referat mövzunuz təsdiqləndi.', 'success');
+      await loadTopics();
+    } catch (err) {
+      await loadTopics();
+      showTopicError(err.message);
+      showToast(err.message, 'error');
+    } finally {
+      topicConfirmBtn.textContent = 'Seçimi təsdiqlə';
+    }
   }
 
   function setProgress(type, on) {
@@ -460,6 +591,9 @@
 
     wordDeleteBtn.addEventListener('click', () => deleteFile('word'));
     slideDeleteBtn.addEventListener('click', () => deleteFile('slide'));
+
+    topicRefreshBtn.addEventListener('click', loadTopics);
+    topicConfirmBtn.addEventListener('click', confirmTopicSelection);
   }
 
   // ---------- Init ----------

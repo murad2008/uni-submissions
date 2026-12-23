@@ -113,6 +113,23 @@
       <div class="modal-body">
         <div id="modalNotice" class="alert hidden"></div>
 
+        <!-- REFERAT TOPIC SELECTION -->
+        <section id="topicSection" class="topic-section hidden">
+          <div class="topic-section-head">
+            <div>
+              <h4 class="topic-section-title">Referat mövzusu seçimi</h4>
+              <p class="topic-section-desc">Bu fənndə yalnız 1 mövzu seçə bilərsiniz. Tutulmuş mövzular başqa tələbəyə verilib.</p>
+            </div>
+            <button id="topicRefreshBtn" class="btn btn-ghost btn-small" type="button">Yenilə</button>
+          </div>
+          <div id="topicChosenBox" class="topic-chosen hidden"></div>
+          <div id="topicList" class="topic-list"></div>
+          <div id="topicError" class="alert alert-error hidden"></div>
+          <div id="topicConfirmWrap" class="topic-confirm-wrap hidden">
+            <button id="topicConfirmBtn" class="btn btn-primary btn-small" type="button">Seçimi təsdiqlə</button>
+          </div>
+        </section>
+
         <div class="upload-cards">
           <!-- WORD -->
           <div class="upload-card">

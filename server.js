@@ -13,6 +13,7 @@ const path = require('path');
 const multer = require('multer');
 const bcrypt = require('bcryptjs');
 const archiver = require('archiver');
+const { parseNumberedTopics, extractTextFromTopicFile } = require('./topicParser');
 const { Pool } = require('pg');
 const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectsCommand, HeadBucketCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
@@ -178,8 +179,8 @@ function b64url(input) {
   return Buffer.from(input).toString('base64url');
 }
 
-function signStudentToken(studentId) {
-  const payload = { sub: String(studentId), exp: Date.now() + SESSION_TTL_MS };
+function signStudentToken(studentId, finNorm = '') {
+  const payload = { sub: String(studentId), fin: normalizeFin(finNorm), exp: Date.now() + SESSION_TTL_MS };
   const body = b64url(JSON.stringify(payload));
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
   return `${body}.${sig}`;
@@ -319,6 +320,12 @@ const upload = multer({
   storage: multer.memoryStorage(),
 });
 
+// Separate multer instance only for the admin "parse topics" endpoint (does not affect uploads above)
+const topicParseUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+});
+
 // ---------- Helpers ----------
 async function db(query, params) {
   if (!pool) {
@@ -385,6 +392,7 @@ function requireStudentAuth(req, res, next) {
     return res.status(401).json({ error: 'Tələbə girişi tələb olunur və ya sessiyanın vaxtı bitib.' });
   }
   req.studentId = payload.sub;
+  req.studentFin = payload.fin || '';
   next();
 }
 
@@ -831,13 +839,245 @@ app.post(
           firstName: student.first_name,
           lastName: student.last_name,
         },
-        token: signStudentToken(student.id), // signed + expiring session
+        token: signStudentToken(student.id, fin), // signed + expiring session; FIN is inside the signed token, not stored in DB
       });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
   }
 );
+
+// ---------- API: Referat topics (admin: parse / preview / save / monitor / reset) ----------
+app.post(
+  '/api/admin/topics/parse',
+  requireAdmin,
+  (req, res, next) => {
+    if (req.is('multipart/form-data')) return topicParseUpload.single('file')(req, res, next);
+    next();
+  },
+  async (req, res) => {
+    try {
+      let text = '';
+      let source = 'text';
+      if (req.file) {
+        const file = { ...req.file, originalname: fixFilenameEncoding(req.file.originalname || '') };
+        const extracted = await extractTextFromTopicFile(file);
+        text = extracted.text;
+        source = extracted.source;
+      } else if (req.body && typeof req.body.text === 'string') {
+        text = req.body.text;
+      } else {
+        return res.status(400).json({ error: 'Fayl və ya mətn göndərin.' });
+      }
+      const topics = parseNumberedTopics(text);
+      res.json({
+        topics,
+        source,
+        rawText: text.slice(0, 20000),
+        warning: topics.length
+          ? null
+          : 'Nömrələnmiş mövzu tapılmadı. Mətni yoxlayın və ya aşağıdan əl ilə əlavə edin.',
+      });
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message || 'Mövzular oxunmadı.' });
+    }
+  }
+);
+
+app.get('/api/admin/topics', requireAdmin, async (req, res) => {
+  try {
+    const subject = validText(req.query.subject, 200);
+    if (!subject) return res.status(400).json({ error: 'Fənn adı tələb olunur.' });
+    const { rows } = await db(
+      `SELECT id, subject, topic_number, topic_title, selected_by_fin, selected_by_name, selected_at, created_at
+       FROM referat_topics
+       WHERE subject = $1
+       ORDER BY topic_number ASC`,
+      [subject]
+    );
+    res.json({
+      subject,
+      topics: rows.map((r) => ({ ...r, selected: !!r.selected_by_fin })),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Save the admin-approved (edited) topic list for a subject.
+// Existing selections are preserved for unchanged topic numbers.
+app.put('/api/admin/topics', requireAdmin, async (req, res) => {
+  const client = pool ? await pool.connect() : null;
+  try {
+    const subject = validText(req.body?.subject, 200);
+    const rawTopics = Array.isArray(req.body?.topics) ? req.body.topics : null;
+    if (!subject) return res.status(400).json({ error: 'Fənn adı tələb olunur.' });
+    if (!rawTopics || !rawTopics.length) return res.status(400).json({ error: 'Ən azı bir mövzu olmalıdır.' });
+    if (rawTopics.length > 500) return res.status(400).json({ error: 'Mövzu sayı 500-dən çox ola bilməz.' });
+
+    const topics = [];
+    for (let i = 0; i < rawTopics.length; i++) {
+      const title = validText(rawTopics[i]?.topic_title ?? rawTopics[i]?.title, 500);
+      if (!title) return res.status(400).json({ error: `${i + 1}-ci mövzunun mətni boşdur və ya çox uzundur.` });
+      topics.push({ topic_number: i + 1, topic_title: title });
+    }
+
+    if (!client) throw new Error('DATABASE_URL konfiqurasiya edilməyib.');
+    await client.query('BEGIN');
+    const numbers = topics.map((t) => t.topic_number);
+    await client.query(
+      `DELETE FROM referat_topics WHERE subject = $1 AND topic_number <> ALL($2::int[])`,
+      [subject, numbers]
+    );
+    for (const t of topics) {
+      await client.query(
+        `INSERT INTO referat_topics (subject, topic_number, topic_title)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (subject, topic_number) DO UPDATE SET topic_title = EXCLUDED.topic_title`,
+        [subject, t.topic_number, t.topic_title]
+      );
+    }
+    await client.query('COMMIT');
+
+    await writeAuditLog({ action: 'topics_save', actorRole: 'admin', actorName: 'admin', details: `${subject} · ${topics.length} mövzu` });
+    const { rows } = await db(
+      `SELECT id, subject, topic_number, topic_title, selected_by_fin, selected_by_name, selected_at
+       FROM referat_topics WHERE subject = $1 ORDER BY topic_number ASC`,
+      [subject]
+    );
+    res.json({ subject, topics: rows.map((r) => ({ ...r, selected: !!r.selected_by_fin })) });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: e.message });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+// Admin clears a wrong selection
+app.post('/api/admin/topics/:id/reset', requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { rows } = await db(
+      `UPDATE referat_topics
+          SET selected_by_fin = NULL, selected_by_name = NULL, selected_at = NULL
+        WHERE id = $1
+        RETURNING id, subject, topic_number, topic_title, selected_by_fin, selected_by_name, selected_at`,
+      [id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Mövzu tapılmadı.' });
+    await writeAuditLog({ action: 'topic_reset', actorRole: 'admin', actorName: 'admin', details: `${rows[0].subject} · #${rows[0].topic_number}` });
+    res.json({ topic: rows[0] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ---------- API: Referat topics (student: view / select) ----------
+app.get('/api/topics', requireStudentAuth, async (req, res) => {
+  try {
+    const { subjectId } = req.query;
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
+    const subRes = await db(`SELECT id, name FROM subjects WHERE id = $1`, [subjectId]);
+    const subject = subRes.rows[0];
+    if (!subject) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+
+    const { rows } = await db(
+      `SELECT id, subject, topic_number, topic_title, selected_by_fin, selected_at
+       FROM referat_topics
+       WHERE subject = $1
+       ORDER BY topic_number ASC`,
+      [subject.name]
+    );
+    const myFin = req.studentFin;
+    const topics = rows.map((r) => {
+      const mine = !!(myFin && r.selected_by_fin === myFin);
+      return {
+        id: r.id,
+        topic_number: r.topic_number,
+        topic_title: r.topic_title,
+        selected: !!r.selected_by_fin,
+        mine,
+        selected_at: mine ? r.selected_at : null,
+      };
+    });
+    res.json({
+      subject: subject.name,
+      myTopic: topics.find((t) => t.mine) || null,
+      topics,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Atomic selection: conditional UPDATE + UNIQUE(subject, selected_by_fin) protect against races
+app.post('/api/topics/select', requireStudentAuth, async (req, res) => {
+  try {
+    const { topicId, subjectId } = req.body || {};
+    if (!isUuid(topicId)) return res.status(400).json({ error: 'Yanlış mövzu ID formatı.' });
+    if (subjectId !== undefined && !isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
+    if (!req.studentFin) return res.status(401).json({ error: 'Mövzu seçmək üçün yenidən daxil olun.' });
+
+    const stuRes = await db(`SELECT id, first_name, last_name, fin_hash FROM students WHERE id = $1`, [req.studentId]);
+    const student = stuRes.rows[0];
+    if (!student) return res.status(401).json({ error: 'Tələbə tapılmadı. Yenidən daxil olun.' });
+    if (!(await bcrypt.compare(req.studentFin, student.fin_hash))) {
+      return res.status(401).json({ error: 'Sessiya doğrulanmadı. Yenidən daxil olun.' });
+    }
+    const fin = normalizeFin(req.studentFin);
+    const fullName = normalizePerson(`${student.first_name} ${student.last_name}`);
+
+    const topicRes = await db(`SELECT id, subject, topic_number, topic_title FROM referat_topics WHERE id = $1`, [topicId]);
+    const topic = topicRes.rows[0];
+    if (!topic) return res.status(404).json({ error: 'Mövzu tapılmadı.' });
+    if (subjectId) {
+      const subRes = await db(`SELECT name FROM subjects WHERE id = $1`, [subjectId]);
+      if (!subRes.rows[0] || subRes.rows[0].name !== topic.subject) {
+        return res.status(400).json({ error: 'Mövzu bu fənnə aid deyil.' });
+      }
+    }
+
+    // Single atomic statement: Postgres locks the row and re-checks the predicate
+    // after any concurrent transaction commits, so only one student wins a topic.
+    const { rows } = await db(
+      `UPDATE referat_topics
+          SET selected_by_fin = $1,
+              selected_by_name = $2,
+              selected_at = NOW()
+        WHERE id = $3
+          AND selected_by_fin IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM referat_topics
+             WHERE subject = $4 AND selected_by_fin = $1
+          )
+        RETURNING id, subject, topic_number, topic_title, selected_by_fin, selected_by_name, selected_at`,
+      [fin, fullName, topicId, topic.subject]
+    );
+
+    if (!rows[0]) {
+      const own = await db(`SELECT id, topic_number FROM referat_topics WHERE subject = $1 AND selected_by_fin = $2`, [topic.subject, fin]);
+      if (own.rows[0]) {
+        return res.status(409).json({ error: `Bu fənndən artıq #${own.rows[0].topic_number} mövzunu seçmisiniz. Bir tələbə yalnız 1 mövzu seçə bilər.` });
+      }
+      return res.status(409).json({ error: 'Bu mövzu artıq başqa tələbə tərəfindən tutulub. Başqa mövzu seçin.' });
+    }
+
+    await writeAuditLog({
+      action: 'topic_select',
+      actorRole: 'student',
+      actorName: fullName,
+      studentId: student.id,
+      details: `${topic.subject} · #${topic.topic_number} - ${topic.topic_title}`,
+    });
+    res.json({ ok: true, topic: rows[0] });
+  } catch (e) {
+    if (e.code === '23505') {
+      return res.status(409).json({ error: 'Bu mövzu və ya fənn üzrə seçim artıq mövcuddur. Səhifəni yeniləyin.' });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
 
 // ---------- API: Student submissions (own) ----------
 app.get('/api/my/submissions', requireStudentAuth, async (req, res) => {
@@ -1447,7 +1687,21 @@ async function start() {
     )`,
     "CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_audit_logs_subject ON audit_logs(subject_id)",
-    "CREATE INDEX IF NOT EXISTS idx_students_group_name ON students(group_name)"
+    "CREATE INDEX IF NOT EXISTS idx_students_group_name ON students(group_name)",
+    `CREATE TABLE IF NOT EXISTS referat_topics (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      subject TEXT NOT NULL,
+      topic_number INTEGER NOT NULL CHECK (topic_number > 0),
+      topic_title TEXT NOT NULL,
+      selected_by_fin TEXT,
+      selected_by_name TEXT,
+      selected_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT uq_referat_subject_number UNIQUE (subject, topic_number),
+      CONSTRAINT uq_referat_one_per_subject UNIQUE (subject, selected_by_fin)
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_referat_topics_subject ON referat_topics (subject, topic_number)",
+    "CREATE INDEX IF NOT EXISTS idx_referat_topics_fin ON referat_topics (selected_by_fin)"
   ];
   for (const sql of migrations) {
     try { await db(sql); } catch (e) { console.warn('Migration warning:', e.message); }

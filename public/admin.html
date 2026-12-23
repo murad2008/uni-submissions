@@ -283,6 +283,7 @@
       <button class="drawer-tab" type="button" data-tab="students" role="tab">Tələbələr</button>
       <button class="drawer-tab" type="button" data-tab="subjects" role="tab">Fənlər</button>
       <button class="drawer-tab" type="button" data-tab="storage" role="tab">Yaddaş</button>
+      <button class="drawer-tab" type="button" data-tab="topics" role="tab">Mövzular</button>
       <button class="drawer-tab" type="button" data-tab="audit" role="tab">Tarixçə</button>
     </nav>
     <div class="drawer-body">
@@ -359,6 +360,50 @@
         </div>
         <div class="drawer-actions">
           <button id="cleanupOldSubjectBtn" class="btn btn-danger-soft btn-small" type="button">Fənn fayllarını təmizlə (R2 + DB)</button>
+        </div>
+      </section>
+
+      <!-- REFERAT TOPICS -->
+      <section class="drawer-pane" data-pane="topics">
+        <div class="drawer-section-head">
+          <h4>Referat mövzuları</h4>
+          <p class="help-text">Fənn seçib nömrələnmiş mövzuları .docx, şəkil (OCR) və ya mətndən oxuyun, düzəldib təsdiqləyin.</p>
+        </div>
+        <label class="field">
+          <span class="label">Fənn</span>
+          <select id="topicSubjectSelect" class="input"></select>
+        </label>
+
+        <div class="topic-admin-block">
+          <span class="label">1) Avtomatik oxuma</span>
+          <label class="btn btn-secondary btn-small file-label topic-file-label">
+            <input id="topicFileInput" type="file" accept=".docx,.jpg,.jpeg,.png,.webp,.bmp" hidden />
+            <span id="topicFileBtnText">.docx və ya şəkil seç</span>
+          </label>
+          <div id="topicParseStatus" class="muted-note"></div>
+          <textarea id="topicPasteText" class="input textarea" rows="4" placeholder="Və ya mövzuları buraya yapışdırın:&#10;1. Birinci mövzu&#10;2. İkinci mövzu"></textarea>
+          <div class="drawer-actions">
+            <button id="topicParseTextBtn" class="btn btn-ghost btn-small" type="button">Mətndən oxu</button>
+          </div>
+        </div>
+
+        <div class="topic-admin-block">
+          <div class="drawer-item-head">
+            <span class="label">2) Önizləmə və düzəliş</span>
+            <button id="topicAddBtn" class="btn btn-ghost btn-small" type="button">+ Mövzu</button>
+          </div>
+          <div id="topicPreviewList" class="drawer-list"></div>
+          <div class="drawer-actions">
+            <button id="topicSaveBtn" class="btn btn-primary btn-small" type="button">Siyahını Yadda Saxla</button>
+          </div>
+        </div>
+
+        <div class="topic-admin-block">
+          <div class="drawer-item-head">
+            <span class="label">3) Kim hansı mövzunu seçib</span>
+            <button id="topicMonitorRefreshBtn" class="btn btn-ghost btn-small" type="button">Yenilə</button>
+          </div>
+          <div id="topicMonitorList" class="drawer-list"></div>
         </div>
       </section>
 

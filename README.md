@@ -17,12 +17,14 @@ Universitet üçün sadə full-stack veb tətbiq: **Supabase PostgreSQL** (məlu
   - Sürətli filtr: ad/soyad, fənn, yarımqrup, yüklənmə tarixi
   - Fənni, **seçilmiş yarımqrupu** və ya bütün fənləri ZIP olaraq endirmək (`Fənn_Adı/Ad_Soyad/fayl`)
   - Tək fayl, fənn faylları və bütün faylları silmək
-  - **Sağdan açılan idarəetmə paneli (drawer)**, 5 tab:
+  - **Sağdan açılan idarəetmə paneli (drawer)**, 6 tab:
     1. **Monitorinq:** fənn + yarımqrup üzrə kim yükləyib (yaşıl + tarix) / kim yükləməyib (qırmızı "Gözlənilir"); "Yükləməyənlərin adlarını kopyala"
     2. **Tələbələr:** ağ siyahıda əlavə/redaktə/sil/ulduzlama + toplu əlavə
     3. **Fənlər:** deadline və icazəli fayl formatlarının fənn üzrə tənzimlənməsi
     4. **Yaddaş:** R2 + Supabase statusu, fənn üzrə həcm, təsdiqlə R2 və DB-dən sinxron təmizləmə
-    5. **Tarixçə:** kimin nəyi nə vaxt yüklədiyi/əvəz etdiyi/sildiyi (audit log)
+    5. **Mövzular:** referat mövzularını `.docx` (`mammoth`), şəkil (`tesseract.js` OCR) və ya yapışdırılmış mətndən avtomatik oxuma; önizləmə/redaktə/təsdiq; kim hansı mövzunu seçib (Ad, Soyad, FİN, tarix); "Seçimi ləğv et (Boşalt)"
+    6. **Tarixçə:** kimin nəyi nə vaxt yüklədiyi/əvəz etdiyi/sildiyi və mövzu seçimləri (audit log)
+- **Referat mövzuları (1 tələbə = 1 mövzu):** Tələbə fənni açanda boş mövzuları görür, tutulmuşlar "Tutulub" kimi disabled olur; seçim təsdiqləndikdən sonra "Sizin seçdiyiniz referat: #X - ..." göstərilir və başqa seçim bağlanır. `POST /api/topics/select` şərti `UPDATE ... WHERE selected_by_fin IS NULL` + `UNIQUE (subject, selected_by_fin)` ilə eyni saniyədə gələn sorğularda race condition-dan qorunur.
 - **Fayl saxlanması:** Bütün fayllar **Cloudflare R2** bucket-ində saxlanılır (server diskində yoxdur); meta məlumatlar Supabase PostgreSQL-də qalır.
 
 ## Texnologiyalar
@@ -31,16 +33,18 @@ Universitet üçün sadə full-stack veb tətbiq: **Supabase PostgreSQL** (məlu
 - Backend: Node.js, Express.js
 - Verilənlər bazası: Supabase PostgreSQL (`pg`)
 - Fayl anbarı: Cloudflare R2 (`@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`)
-- Paketlər: `express`, `cors`, `pg`, `multer`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`, `archiver`, `bcryptjs`, `dotenv`
+- Paketlər: `express`, `cors`, `pg`, `multer`, `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`, `archiver`, `bcryptjs`, `dotenv`, `mammoth`, `tesseract.js`
 
 ## Qovluq strukturu
 
 ```text
 /
 ├── server.js                 # Backend API, R2, static serving, ZIP
+├── topicParser.js            # .docx / OCR / mətn mövzu oxuyucusu
 ├── package.json              # Asılılıqlar və start skripti
 ├── schema.sql                # Əsas PostgreSQL cədvəlləri
 ├── schema_admin_features.sql # Admin paneli üçün əlavə SQL (migrasiya)
+├── schema_referat_topics.sql # Referat mövzuları cədvəli (SQL)
 ├── .env.example              # Mühit dəyişənləri nümunəsi
 ├── .gitignore
 ├── README.md
@@ -61,7 +65,8 @@ Universitet üçün sadə full-stack veb tətbiq: **Supabase PostgreSQL** (məlu
    - `subjects.deadline_at`, `subjects.allowed_word_ext`, `subjects.allowed_slide_ext`
    - `audit_logs` cədvəli və indeksləri
    - *Qeyd:* Server hər dəfə başlayanda bu migrasiyaları idempotent şəkildə özü də tətbiq edir; SQL faylını əl ilə çalışdırmaq da təhlükəsizdir.
-4. **Settings → Database → Connection string (URI)** dəyərini `DATABASE_URL` kimi götürün.
+4. Referat mövzuları üçün `schema_referat_topics.sql` faylını çalışdırın (`referat_topics` cədvəli, `UNIQUE (subject, topic_number)` və `UNIQUE (subject, selected_by_fin)` məhdudiyyətləri, indekslər). Server bunu da avtomatik tətbiq edir.
+5. **Settings → Database → Connection string (URI)** dəyərini `DATABASE_URL` kimi götürün.
 
 ## 2) Cloudflare R2 qurulumu
 
@@ -143,17 +148,21 @@ Sonra Render Dashboard → **Manual Deploy → Deploy latest commit** (Auto Depl
    - Toplu: hər sətirdə `Ad Soyad FİN [Yarımqrup]`, ulduz üçün sətrin əvvəlinə `*`
 3. **Fənnlərin idarəsi** və ya sağ panelin **Fənlər** tabında fənn yaradın, deadline və icazəli formatları təyin edin.
 4. Fənnə klikləyərək statusu görün; sürətli filtr və **Yarımqrup ZIP** ilə yalnız seçilmiş qrupu endirin.
-5. Sağ kənardakı **İdarəetmə** düyməsi ilə drawer-i açıb monitorinq, tələbə CRUD, fənn ayarları, yaddaş statusu və audit tarixçəsindən istifadə edin.
+5. Sağ kənardakı **İdarəetmə** düyməsi ilə drawer-i açıb monitorinq, tələbə CRUD, fənn ayarları, yaddaş statusu, **Mövzular** və audit tarixçəsindən istifadə edin.
+6. **Mövzular** tabında fənn seçib nömrələnmiş mövzuları olan `.docx` və ya şəkil yükləyin (OCR), yaxud mətni yapışdırıb **"Mətndən oxu"** düyməsinə basın. Siyahını yoxlayıb düzəldin və **"Siyahını Yadda Saxla"** ilə Supabase-ə yazın. Aşağıda hər mövzunu kimin seçdiyini görə və **"Seçimi ləğv et (Boşalt)"** ilə boşalda bilərsiniz.
 
 ### Tələbə
 1. `/` səhifəsində Ad, Soyad, FİN ilə daxil olun.
 2. Fənni seçin (deadline keçibsə yükləmə bağlı görünür).
-3. Fənn üçün icazəli formatlarda Word və/və ya Slayd faylını yükləyin; lazım olduqda əvəz edin və ya silin.
+3. Əgər fənn üçün referat mövzuları əlavə edilibsə, boş mövzulardan birini seçib **"Seçimi təsdiqlə"** düyməsinə basın. Tutulmuş mövzular seçilməzdir; təsdiqdən sonra başqa mövzu seçə bilməzsiniz.
+4. Fənn üçün icazəli formatlarda Word və/və ya Slayd faylını yükləyin; lazım olduqda əvəz edin və ya silin.
 
 ## Qeydlər və məhdudiyyətlər
 
 - Ümumi yaddaş kvotası **10 GB**-dır. Qalıq yer **100 MB** və ya daha az olduqda `POST /api/submissions` server tərəfdə `403` ilə bloklanır.
 - Defolt formatlar: Word üçün `.doc,.docx,.pdf`, Slayd üçün `.ppt,.pptx,.pdf`; hər fənn üçün ayrıca dəyişdirilə bilər. Ayrı-ayrı fayl ölçüsü limiti yoxdur.
+- OCR üçün `tesseract.js` ilk işə salınmada dil məlumatlarını internetdən endirir (`OCR_LANG` ilə dəyişilə bilər, defolt `eng+aze`); internet olmadıqda əl ilə mətn yapışdırmaqdan istifadə edin.
+- Mövzu seçimi üçün `selected_by_fin` sütununda tələbənin normallaşdırılmış FİN kodu saxlanılır (admin monitorinqdə göstərmək üçün); `students.fin_hash` dəyişməyib. Tələbə tokeni FİN-i HMAC imzası ilə daşıyır, ona görə bu yeniləmədən əvvəl daxil olmuş tələbələr mövzu seçmək üçün bir dəfə yenidən daxil olmalıdırlar.
 - Bu layihə kiçik universitet istifadəsi üçün sadə həll kimi nəzərdə tutulub.
 - Render pulsuz planında servis fəaliyyətsizlikdən sonra "sleep" ola bilər.
 

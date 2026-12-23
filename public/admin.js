@@ -20,6 +20,8 @@
     drawerOpen: false,
     activeTab: 'monitoring',
     monitoring: null,
+    topicSubject: '',
+    topicPreview: [],
     filters: { name: '', subjectId: '', group: '', date: '' },
   };
 
@@ -339,6 +341,15 @@
       const prev = cleanupSubject.value;
       cleanupSubject.innerHTML = options(state.subjects, 'Fənn seçin');
       cleanupSubject.value = state.subjects.some((s) => s.id === prev) ? prev : (state.subjects[0]?.id || '');
+    }
+    const topicSubjectSelect = $('topicSubjectSelect');
+    if (topicSubjectSelect) {
+      const names = state.subjects.map((s) => s.name);
+      topicSubjectSelect.innerHTML = names.length
+        ? names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('')
+        : '<option value="">Hələ fənn yoxdur</option>';
+      state.topicSubject = names.includes(state.topicSubject) ? state.topicSubject : (names[0] || '');
+      topicSubjectSelect.value = state.topicSubject;
     }
   }
 
@@ -866,6 +877,7 @@
     else if (tabName === 'students') renderDrawerStudents();
     else if (tabName === 'subjects') renderDrawerSubjects();
     else if (tabName === 'storage') loadStorageStatus();
+    else if (tabName === 'topics') loadTopicsTab();
     else if (tabName === 'audit') loadAuditLogs();
   }
 
@@ -1188,6 +1200,184 @@
     }
   }
 
+  // ---------- Drawer: Referat mövzuları ----------
+  function setTopicParseStatus(msg) {
+    $('topicParseStatus').textContent = msg || '';
+  }
+
+  async function loadTopicsTab() {
+    populateSubjectSelects();
+    const subject = $('topicSubjectSelect').value;
+    if (!subject) {
+      state.topicPreview = [];
+      renderTopicPreview();
+      $('topicMonitorList').innerHTML = '<div class="drawer-item muted-note">Əvvəlcə fənn əlavə edin.</div>';
+      return;
+    }
+    $('topicMonitorList').innerHTML = '<div class="drawer-item muted-note">Yüklənir...</div>';
+    try {
+      const data = await api(`/api/admin/topics?subject=${encodeURIComponent(subject)}`);
+      state.topicPreview = (data.topics || []).map((t) => ({ ...t }));
+      renderTopicPreview();
+      renderTopicMonitor(data.topics || []);
+    } catch (err) {
+      state.topicPreview = [];
+      renderTopicPreview();
+      $('topicMonitorList').innerHTML = `<div class="drawer-item muted-note">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderTopicPreview() {
+    const list = $('topicPreviewList');
+    const topics = state.topicPreview || [];
+    if (!topics.length) {
+      list.innerHTML = '<div class="drawer-item muted-note">Mövzu yoxdur. Fayl oxuyun, mətn yapışdırın və ya "+ Mövzu" ilə əlavə edin.</div>';
+      return;
+    }
+    list.innerHTML = topics.map((t, i) => `
+      <div class="drawer-item topic-edit-row">
+        <span class="topic-edit-num">#${i + 1}</span>
+        <input class="input" type="text" data-topic-index="${i}" value="${escapeHtml(t.topic_title)}" placeholder="Mövzu mətni" />
+        <button class="icon-btn" type="button" data-topic-del="${i}" aria-label="Mövzunu sil" title="Sil">×</button>
+      </div>
+    `).join('');
+
+    list.querySelectorAll('[data-topic-index]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const idx = Number(input.getAttribute('data-topic-index'));
+        if (state.topicPreview[idx]) state.topicPreview[idx].topic_title = input.value;
+      });
+    });
+    list.querySelectorAll('[data-topic-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-topic-del'));
+        state.topicPreview.splice(idx, 1);
+        renderTopicPreview();
+      });
+    });
+  }
+
+  function applyParsedTopics(data) {
+    const topics = data.topics || [];
+    if (!topics.length) {
+      setTopicParseStatus(data.warning || 'Nömrələnmiş mövzu tapılmadı. Mətni yoxlayın.');
+      return;
+    }
+    state.topicPreview = topics;
+    renderTopicPreview();
+    const src = data.source === 'docx' ? 'Word faylından' : data.source === 'ocr' ? 'OCR ilə' : 'mətndən';
+    setTopicParseStatus(`${topics.length} mövzu ${src} oxundu. Yoxlayın, düzəldin və "Siyahını Yadda Saxla" düyməsinə basın.`);
+    showToast(`${topics.length} mövzu tapıldı.`, 'success');
+  }
+
+  async function handleTopicFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
+    setTopicParseStatus('Fayl oxunur... (böyük şəkillərdə bir neçə saniyə çəkə bilər)');
+    $('topicFileBtnText').textContent = 'Oxunur...';
+    try {
+      const data = await api('/api/admin/topics/parse', { method: 'POST', body: form });
+      applyParsedTopics(data);
+      if (data.rawText) $('topicPasteText').value = data.rawText;
+    } catch (err) {
+      setTopicParseStatus('Xəta: ' + err.message);
+      showToast(err.message, 'error');
+    } finally {
+      $('topicFileBtnText').textContent = '.docx və ya şəkil seç';
+      e.target.value = '';
+    }
+  }
+
+  async function parseTopicsFromText() {
+    const text = $('topicPasteText').value.trim();
+    if (!text) {
+      setTopicParseStatus('Əvvəlcə mövzuları yapışdırın.');
+      return;
+    }
+    setTopicParseStatus('Mətn oxunur...');
+    try {
+      const data = await api('/api/admin/topics/parse', {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      applyParsedTopics(data);
+    } catch (err) {
+      setTopicParseStatus('Xəta: ' + err.message);
+      showToast(err.message, 'error');
+    }
+  }
+
+  async function saveTopicList() {
+    const subject = $('topicSubjectSelect').value;
+    if (!subject) {
+      showToast('Fənn seçin.', 'info');
+      return;
+    }
+    const topics = state.topicPreview || [];
+    if (!topics.length) {
+      showToast('Saxlamaq üçün ən azı bir mövzu olmalıdır.', 'error');
+      return;
+    }
+    if (topics.some((t) => !String(t.topic_title || '').trim())) {
+      showToast('Boş mövzu sətirləri var. Doldurun və ya silin.', 'error');
+      return;
+    }
+    try {
+      await api('/api/admin/topics', {
+        method: 'PUT',
+        body: JSON.stringify({
+          subject,
+          topics: topics.map((t, i) => ({ topic_number: i + 1, topic_title: String(t.topic_title).trim() })),
+        }),
+      });
+      showToast(`${topics.length} mövzu saxlanıldı.`, 'success');
+      await loadTopicsTab();
+      await loadAuditLogs();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderTopicMonitor(topics) {
+    const list = $('topicMonitorList');
+    if (!topics.length) {
+      list.innerHTML = '<div class="drawer-item muted-note">Bu fənn üçün mövzu yoxdur.</div>';
+      return;
+    }
+    list.innerHTML = topics.map((t) => `
+      <div class="drawer-item ${t.selected ? 'topic-monitor-taken' : ''}">
+        <div class="drawer-item-head">
+          <span class="drawer-item-title">#${Number(t.topic_number)} ${escapeHtml(t.topic_title)}</span>
+          ${t.selected ? '<span class="badge good">Seçilib</span>' : '<span class="badge warn">Boşdur</span>'}
+        </div>
+        ${t.selected ? `
+          <div class="drawer-item-meta" style="margin-top: 6px;">
+            ${escapeHtml(t.selected_by_name || '')} · FİN: ${escapeHtml(t.selected_by_fin || '')} · ${escapeHtml(formatDate(t.selected_at))}
+          </div>
+          <div class="drawer-item-actions">
+            <button class="btn btn-danger-soft btn-small" type="button" data-topic-reset="${escapeHtml(t.id)}" data-topic-label="#${Number(t.topic_number)}">Seçimi ləğv et (Boşalt)</button>
+          </div>
+        ` : ''}
+      </div>
+    `).join('');
+
+    list.querySelectorAll('[data-topic-reset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!confirm(`#${btn.getAttribute('data-topic-label')} mövzunun seçimini ləğv etmək istədiyinizə əminsiniz?`)) return;
+        try {
+          await api(`/api/admin/topics/${encodeURIComponent(btn.getAttribute('data-topic-reset'))}/reset`, { method: 'POST' });
+          showToast('Seçim ləğv edildi, mövzu boşaldı.', 'success');
+          await loadTopicsTab();
+          await loadAuditLogs();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+  }
+
   // ---------- Drawer: Əməliyyat Tarixçəsi ----------
   async function loadAuditLogs() {
     const list = $('auditList');
@@ -1204,7 +1394,8 @@
         admin_delete: 'Admin sildi', cleanup: 'Təmizləndi',
         student_add: 'Tələbə əlavə', student_delete: 'Tələbə silindi',
         student_star: 'Ulduz dəyişdi', subject_settings: 'Fənn tənzimləməsi',
-        subject_delete: 'Fənn silindi',
+        subject_delete: 'Fənn silindi', topic_select: 'Mövzu seçildi',
+        topics_save: 'Mövzu siyahısı saxlanıldı', topic_reset: 'Mövzu seçimi ləğv edildi',
       };
       list.innerHTML = logs.map((l) => `
         <div class="drawer-item audit-item" data-role="${escapeHtml(l.actor_role)}">
@@ -1331,6 +1522,21 @@
 
     $('cleanupOldSubjectBtn').addEventListener('click', cleanupOldSubject);
     $('auditRefreshBtn').addEventListener('click', loadAuditLogs);
+
+    // Referat topics
+    $('topicSubjectSelect').addEventListener('change', (e) => {
+      state.topicSubject = e.target.value;
+      loadTopicsTab();
+    });
+    $('topicFileInput').addEventListener('change', handleTopicFile);
+    $('topicParseTextBtn').addEventListener('click', parseTopicsFromText);
+    $('topicAddBtn').addEventListener('click', () => {
+      state.topicPreview.push({ topic_title: '' });
+      renderTopicPreview();
+      const inputs = $('topicPreviewList').querySelectorAll('[data-topic-index]');
+      inputs[inputs.length - 1]?.focus();
+    });
+    $('topicSaveBtn').addEventListener('click', saveTopicList);
   }
 
   async function refreshAll() {
