@@ -1079,6 +1079,47 @@ app.post('/api/topics/select', requireStudentAuth, async (req, res) => {
   }
 });
 
+// Student releases their own topic so they can pick a different one
+app.post('/api/topics/reset', requireStudentAuth, async (req, res) => {
+  try {
+    const { subjectId } = req.body || {};
+    if (!isUuid(subjectId)) return res.status(400).json({ error: 'Yanlış subjectId formatı.' });
+    if (!req.studentFin) return res.status(401).json({ error: 'Yenidən daxil olun.' });
+
+    const stuRes = await db(`SELECT id, first_name, last_name, fin_hash FROM students WHERE id = $1`, [req.studentId]);
+    const student = stuRes.rows[0];
+    if (!student) return res.status(401).json({ error: 'Tələbə tapılmadı. Yenidən daxil olun.' });
+    if (!(await bcrypt.compare(req.studentFin, student.fin_hash))) {
+      return res.status(401).json({ error: 'Sessiya doğrulanmadı. Yenidən daxil olun.' });
+    }
+    const fin = normalizeFin(req.studentFin);
+    const fullName = normalizePerson(`${student.first_name} ${student.last_name}`);
+
+    const subRes = await db(`SELECT name FROM subjects WHERE id = $1`, [subjectId]);
+    if (!subRes.rows[0]) return res.status(404).json({ error: 'Fənn tapılmadı.' });
+
+    const { rows } = await db(
+      `UPDATE referat_topics
+          SET selected_by_fin = NULL, selected_by_name = NULL, selected_at = NULL
+        WHERE subject = $1 AND selected_by_fin = $2
+        RETURNING id, subject, topic_number, topic_title`,
+      [subRes.rows[0].name, fin]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Bu fənndə seçdiyiniz mövzu tapılmadı.' });
+
+    await writeAuditLog({
+      action: 'topic_reset_self',
+      actorRole: 'student',
+      actorName: fullName,
+      studentId: student.id,
+      details: `${rows[0].subject} · #${rows[0].topic_number} - ${rows[0].topic_title}`,
+    });
+    res.json({ ok: true, topic: rows[0] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // ---------- API: Student submissions (own) ----------
 app.get('/api/my/submissions', requireStudentAuth, async (req, res) => {
   try {

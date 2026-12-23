@@ -15,6 +15,7 @@
     currentSubmissions: [], // for current subject
     topicData: null,
     selectedTopicId: null,
+    activeStudentTab: 'topics',
   };
 
   // ---------- Elements ----------
@@ -35,7 +36,12 @@
   const modalBackdrop = document.getElementById('modalBackdrop');
   const modalClose = document.getElementById('modalClose');
   const modalTitle = document.getElementById('modalTitle');
+  const modalSubtitle = document.getElementById('modalSubtitle');
   const modalNotice = document.getElementById('modalNotice');
+  const modalTopicsPane = document.getElementById('modalTopicsPane');
+  const modalUploadPane = document.getElementById('modalUploadPane');
+  const panelTitle = document.getElementById('panelTitle');
+  const panelDesc = document.getElementById('panelDesc');
   const wordInput = document.getElementById('wordInput');
   const slideInput = document.getElementById('slideInput');
   const wordStatus = document.getElementById('wordStatus');
@@ -287,6 +293,7 @@
     document.body.style.overflow = 'hidden';
     syncDeadlineUI();
     resetTopicUI();
+    setStudentTab(state.activeStudentTab);
     loadMySubmissions();
     loadTopics();
   }
@@ -306,6 +313,27 @@
     slideInput.value = '';
   }
 
+  function setStudentTab(tab) {
+    const active = tab === 'upload' ? 'upload' : 'topics';
+    state.activeStudentTab = active;
+    document.querySelectorAll('[data-student-tab]').forEach((btn) => {
+      const isActive = btn.getAttribute('data-student-tab') === active;
+      btn.classList.toggle('active', isActive);
+      if (btn.getAttribute('role') === 'tab') btn.setAttribute('aria-selected', String(isActive));
+    });
+    modalTopicsPane.classList.toggle('hidden', active !== 'topics');
+    modalUploadPane.classList.toggle('hidden', active !== 'upload');
+    modalSubtitle.textContent = active === 'topics'
+      ? 'Bu fənn üçün referat mövzunuzu seçin.'
+      : 'Word və Slayd fayllarınızı yükləyin.';
+    panelTitle.textContent = active === 'topics'
+      ? 'Fənn seçib referat mövzunuzu ayırın'
+      : 'Fənn seçib fayllarınızı yükləyin';
+    panelDesc.textContent = active === 'topics'
+      ? 'Bu fənndə yalnız 1 boş mövzu seçə bilərsiniz. Mövzu seçdikdən sonra fayllarınızı yükləyə bilərsiniz.'
+      : 'Hər fənn üçün 1 Word və 1 Slayd (PPT/PDF) yükləyə bilərsiniz. Yüklədiyiniz faylı istədiyiniz vaxt dəyişə və ya silə bilərsiniz.';
+  }
+
   function resetUploadUI() {
     setFileStatus('word', null);
     setFileStatus('slide', null);
@@ -314,10 +342,9 @@
   }
 
   function resetTopicUI() {
-    topicSection.classList.add('hidden');
     topicChosenBox.classList.add('hidden');
     topicChosenBox.innerHTML = '';
-    topicList.innerHTML = '';
+    topicList.innerHTML = '<div class="topic-empty">Yüklənir...</div>';
     topicError.classList.add('hidden');
     topicError.textContent = '';
     topicConfirmWrap.classList.add('hidden');
@@ -352,21 +379,27 @@
 
   function renderTopics() {
     const data = state.topicData;
+    topicChosenBox.classList.add('hidden');
+    topicChosenBox.innerHTML = '';
+    topicConfirmWrap.classList.add('hidden');
+    topicConfirmBtn.disabled = true;
     if (!data || !data.topics || !data.topics.length) {
-      topicSection.classList.add('hidden');
+      topicList.innerHTML = '<div class="topic-empty">Bu fənn üçün hələ referat mövzusu əlavə edilməyib.</div>';
       return;
     }
-    topicSection.classList.remove('hidden');
     showTopicError('');
 
     if (data.myTopic) {
       topicChosenBox.innerHTML = `
-        <strong>Sizin seçdiyiniz referat: #${Number(data.myTopic.topic_number)} - ${escapeHtml(data.myTopic.topic_title)}</strong>
-        <span class="topic-chosen-date">${formatDate(data.myTopic.selected_at)}</span>
+        <div>
+          <strong>Sizin seçdiyiniz referat: #${Number(data.myTopic.topic_number)} - ${escapeHtml(data.myTopic.topic_title)}</strong>
+          <span class="topic-chosen-date">${formatDate(data.myTopic.selected_at)}</span>
+        </div>
+        <button id="topicResetBtn" class="btn btn-ghost btn-small" type="button">Seçimi dəyiş</button>
       `;
       topicChosenBox.classList.remove('hidden');
-      topicConfirmWrap.classList.add('hidden');
-      topicConfirmBtn.disabled = true;
+      const resetBtn = document.getElementById('topicResetBtn');
+      if (resetBtn) resetBtn.addEventListener('click', resetTopicSelection);
     } else {
       topicChosenBox.classList.add('hidden');
       topicConfirmWrap.classList.remove('hidden');
@@ -425,6 +458,23 @@
       showToast(err.message, 'error');
     } finally {
       topicConfirmBtn.textContent = 'Seçimi təsdiqlə';
+    }
+  }
+
+  async function resetTopicSelection() {
+    if (!state.currentSubject || !state.topicData?.myTopic) return;
+    if (!confirm('Seçdiyiniz mövzunu ləğv etmək istədiyinizə əminsiniz? Sonra başqa mövzu seçə biləcəksiniz.')) return;
+    showTopicError('');
+    try {
+      await api('/api/topics/reset', {
+        method: 'POST',
+        body: JSON.stringify({ subjectId: state.currentSubject.id }),
+      });
+      showToast('Mövzu seçimi ləğv olundu. İndi başqa mövzu seçə bilərsiniz.', 'success');
+      await loadTopics();
+    } catch (err) {
+      showTopicError(err.message);
+      showToast(err.message, 'error');
     }
   }
 
@@ -594,6 +644,10 @@
 
     topicRefreshBtn.addEventListener('click', loadTopics);
     topicConfirmBtn.addEventListener('click', confirmTopicSelection);
+    document.addEventListener('click', (e) => {
+      const tabBtn = e.target.closest('[data-student-tab]');
+      if (tabBtn) setStudentTab(tabBtn.getAttribute('data-student-tab'));
+    });
   }
 
   // ---------- Init ----------

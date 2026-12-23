@@ -33,6 +33,7 @@
   const adminLoginForm = $('adminLoginForm');
   const adminLoginError = $('adminLoginError');
   const adminLogoutBtn = $('adminLogoutBtn');
+  const topicQuickBtn = $('topicQuickBtn');
 
   const usedStorageText = $('usedStorageText');
   const quotaStorageText = $('quotaStorageText');
@@ -165,6 +166,7 @@
     adminDashboard.classList.toggle('hidden', !show);
     adminLogoutBtn.classList.toggle('hidden', !show);
     drawerHandle.classList.toggle('hidden', !show);
+    topicQuickBtn.classList.toggle('hidden', !show);
     if (!show) closeDrawer();
   }
 
@@ -1475,8 +1477,9 @@
     bulkStudentForm.addEventListener('submit', bulkAddStudents);
     deleteUnstarredBtn.addEventListener('click', deleteUnstarredStudents);
 
-    // Drawer
+    // Full-page tools view
     drawerHandle.addEventListener('click', () => openDrawer(state.activeTab));
+    topicQuickBtn.addEventListener('click', () => openDrawer('topics'));
     drawerClose.addEventListener('click', closeDrawer);
     drawerBackdrop.addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (e) => {

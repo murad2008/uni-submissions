@@ -661,8 +661,80 @@ code {
   line-height: 1.6;
 }
 
+.modal-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
 .modal-body {
   padding: 24px 28px 28px;
+}
+
+/* Student panel switch: "Referat seçimi" / "Fayl yükləmə" */
+.student-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-alt);
+}
+
+.student-tab {
+  flex: 1;
+  border: 0;
+  border-bottom: none;
+  border-radius: 8px;
+  padding: 12px 16px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition), color var(--transition), box-shadow var(--transition);
+}
+
+.student-tab:hover {
+  color: var(--ink);
+}
+
+.student-tab.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 4px rgba(20, 30, 34, 0.1);
+}
+
+.modal-tabs .student-tab {
+  flex: 0 0 auto;
+  border-radius: 0;
+  padding: 13px 18px;
+  font-size: 14px;
+}
+
+.modal-tabs .student-tab.active {
+  background: transparent;
+  color: var(--primary);
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+
+.pane-switch-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.topic-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-xs);
+  color: var(--ink-muted);
+  font-size: 13.5px;
+  text-align: center;
 }
 
 .modal-footnote {
@@ -1476,40 +1548,8 @@ code {
 }
 
 /* ===========================================
-   Right slide-over drawer
+   Full-page admin tools view
    =========================================== */
-.drawer-handle {
-  position: fixed;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 90;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 16px 11px;
-  border: 0;
-  border-radius: 12px 0 0 12px;
-  background: var(--primary);
-  color: #fff;
-  box-shadow: -4px 4px 18px rgba(31, 42, 46, 0.22);
-  transition: background var(--transition), transform var(--transition);
-}
-
-.drawer-handle:hover {
-  background: var(--primary-hover);
-  transform: translateY(-50%) translateX(-2px);
-}
-
-.drawer-handle span {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -1527,21 +1567,19 @@ code {
 
 .admin-drawer {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   z-index: 110;
-  width: min(540px, 100vw);
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  box-shadow: -12px 0 40px rgba(20, 30, 34, 0.18);
-  transform: translateX(100%);
-  transition: transform 240ms cubic-bezier(0.2, 0.6, 0.3, 1);
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 200ms ease-out, transform 220ms cubic-bezier(0.2, 0.6, 0.3, 1);
 }
 
 .admin-drawer.open {
-  transform: translateX(0);
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .drawer-header {
@@ -1549,20 +1587,22 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 22px 16px;
+  padding: 18px max(22px, calc((100% - 1080px) / 2)) 14px;
   border-bottom: 1px solid var(--line-light);
+  flex-shrink: 0;
 }
 
 .drawer-title {
   margin: 2px 0 0 0;
-  font-size: 20px;
+  font-size: 22px;
   color: var(--ink);
 }
 
 .drawer-tabs {
   display: flex;
-  gap: 2px;
-  padding: 0 12px;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 max(12px, calc((100% - 1080px) / 2));
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
   flex-shrink: 0;
@@ -1573,8 +1613,8 @@ code {
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  padding: 12px 13px;
-  font-size: 13.5px;
+  padding: 13px 18px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--ink-muted);
   white-space: nowrap;
@@ -1594,7 +1634,7 @@ code {
 .drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 22px 32px;
+  padding: 24px max(22px, calc((100% - 1080px) / 2)) 48px;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -1604,6 +1644,8 @@ code {
 
 .drawer-pane.active {
   display: block;
+  max-width: 1080px;
+  margin: 0 auto;
 }
 
 .drawer-section-head {
@@ -1774,23 +1816,18 @@ code {
     grid-column: 1 / -1;
     justify-self: start;
   }
-  .drawer-handle {
-    padding: 12px 8px;
-  }
-  .drawer-handle span {
-    font-size: 11.5px;
-  }
-  .admin-drawer {
-    width: 100vw;
-  }
   .form-row,
   .settings-grid {
     grid-template-columns: 1fr;
+  }
+  .drawer-header {
+    padding: 14px 16px 12px;
   }
   .drawer-body {
     padding: 16px 16px 28px;
   }
   .drawer-tabs {
+    justify-content: flex-start;
     padding: 0 6px;
   }
   .drawer-tab {
@@ -1852,6 +1889,8 @@ code {
 }
 
 .topic-chosen-date {
+  display: inline-block;
+  margin-left: 8px;
   font-size: 12.5px;
   color: var(--ink-muted);
 }
@@ -1964,5 +2003,20 @@ code {
   }
   .topic-title {
     flex-basis: calc(100% - 46px);
+  }
+  .modal-header,
+  .modal-body {
+    padding: 18px 16px 22px;
+  }
+  .modal-tabs {
+    padding: 0 8px;
+  }
+  .modal-tabs .student-tab {
+    padding: 11px 12px;
+    font-size: 13px;
+  }
+  .student-tab {
+    padding: 10px 8px;
+    font-size: 13px;
   }
 }

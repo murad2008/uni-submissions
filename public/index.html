@@ -65,13 +65,18 @@
         <p class="muted-note">Problem yaranarsa müəlliminiz və ya adminlə əlaqə saxlayın.</p>
       </section>
 
-      <!-- SUBJECTS / UPLOAD SECTION -->
+      <!-- STUDENT PANEL -->
       <section id="appSection" class="hidden">
+        <div class="student-tabs" role="tablist" aria-label="Panel keçisi">
+          <button class="student-tab active" type="button" data-student-tab="topics" role="tab" aria-selected="true">Referat seçimi</button>
+          <button class="student-tab" type="button" data-student-tab="upload" role="tab" aria-selected="false">Fayl yükləmə</button>
+        </div>
+
         <div class="section-head">
           <div>
             <p class="eyebrow">Fənnlər</p>
-            <h2 class="section-title">Fənni seçin və faylınızı yükləyin</h2>
-            <p class="section-desc">Hər fənn üçün 1 Word və 1 Slayd (PPT/PDF) yükləyə bilərsiniz. Yüklədiyiniz faylı istədiyiniz vaxt dəyişə və ya silə bilərsiniz.</p>
+            <h2 id="panelTitle" class="section-title">Fənn seçib referat mövzunuzu ayırın</h2>
+            <p id="panelDesc" class="section-desc">Bu fənndə yalnız 1 boş mövzu seçə bilərsiniz. Mövzu seçdikdən sonra fayllarınızı yükləyə bilərsiniz.</p>
           </div>
           <button id="refreshSubjectsBtn" class="btn btn-ghost" type="button" title="Yenilə">Yenilə</button>
         </div>
@@ -103,18 +108,24 @@
         <div>
           <p class="eyebrow">Fənn</p>
           <h3 id="modalTitle" class="modal-title">Fənn adı</h3>
-          <p class="modal-subtitle">Aşağıdakı bölmələrdən uyğun faylı seçib yükləyin.</p>
+          <p id="modalSubtitle" class="modal-subtitle">Mövzu seçimi</p>
         </div>
         <button id="modalClose" class="icon-btn" type="button" aria-label="Bağla">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
       </div>
 
+      <div class="modal-tabs" role="tablist" aria-label="Panel keçisi">
+        <button class="student-tab active" type="button" data-student-tab="topics" role="tab" aria-selected="true">Referat seçimi</button>
+        <button class="student-tab" type="button" data-student-tab="upload" role="tab" aria-selected="false">Fayl yükləmə</button>
+      </div>
+
       <div class="modal-body">
         <div id="modalNotice" class="alert hidden"></div>
 
-        <!-- REFERAT TOPIC SELECTION -->
-        <section id="topicSection" class="topic-section hidden">
+        <!-- PANEL 1: REFERAT TOPIC SELECTION -->
+        <div id="modalTopicsPane" class="modal-pane">
+        <section id="topicSection" class="topic-section">
           <div class="topic-section-head">
             <div>
               <h4 class="topic-section-title">Referat mövzusu seçimi</h4>
@@ -129,7 +140,13 @@
             <button id="topicConfirmBtn" class="btn btn-primary btn-small" type="button">Seçimi təsdiqlə</button>
           </div>
         </section>
+        <div class="pane-switch-row">
+          <button class="btn btn-ghost btn-small" type="button" data-student-tab="upload">Fayl yükləməyə keç →</button>
+        </div>
+        </div>
 
+        <!-- PANEL 2: FILE UPLOAD -->
+        <div id="modalUploadPane" class="modal-pane hidden">
         <div class="upload-cards">
           <!-- WORD -->
           <div class="upload-card">
@@ -189,6 +206,10 @@
         </div>
 
         <p class="modal-footnote">Qeyd: Eyni tip faylı yenidən yükləsəniz, köhnə fayl avtomatik əvəz olunacaq.</p>
+        <div class="pane-switch-row">
+          <button class="btn btn-ghost btn-small" type="button" data-student-tab="topics">← Referat seçiminə keç</button>
+        </div>
+        </div>
       </div>
     </div>
   </div>

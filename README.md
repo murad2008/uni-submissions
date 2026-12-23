@@ -24,7 +24,7 @@ Universitet üçün sadə full-stack veb tətbiq: **Supabase PostgreSQL** (məlu
     4. **Yaddaş:** R2 + Supabase statusu, fənn üzrə həcm, təsdiqlə R2 və DB-dən sinxron təmizləmə
     5. **Mövzular:** referat mövzularını `.docx` (`mammoth`), şəkil (`tesseract.js` OCR) və ya yapışdırılmış mətndən avtomatik oxuma; önizləmə/redaktə/təsdiq; kim hansı mövzunu seçib (Ad, Soyad, FİN, tarix); "Seçimi ləğv et (Boşalt)"
     6. **Tarixçə:** kimin nəyi nə vaxt yüklədiyi/əvəz etdiyi/sildiyi və mövzu seçimləri (audit log)
-- **Referat mövzuları (1 tələbə = 1 mövzu):** Tələbə fənni açanda boş mövzuları görür, tutulmuşlar "Tutulub" kimi disabled olur; seçim təsdiqləndikdən sonra "Sizin seçdiyiniz referat: #X - ..." göstərilir və başqa seçim bağlanır. `POST /api/topics/select` şərti `UPDATE ... WHERE selected_by_fin IS NULL` + `UNIQUE (subject, selected_by_fin)` ilə eyni saniyədə gələn sorğularda race condition-dan qorunur.
+- **Referat mövzuları (1 tələbə = 1 mövzu):** Girişdən sonra **Referat seçimi** və **Fayl yükləmə** panelləri ayrı tablarda açılır. Tələbə boş mövzuları görür, tutulmuşlar "Tutulub" kimi disabled olur; seçim təsdiqləndikdən sonra "Sizin seçdiyiniz referat: #X - ..." göstərilir və **"Seçimi dəyiş"** (`POST /api/topics/reset`) ilə seçim ləğv edilib başqa mövzu götürülə bilər. `POST /api/topics/select` şərti `UPDATE ... WHERE selected_by_fin IS NULL` + `UNIQUE (subject, selected_by_fin)` ilə eyni saniyədə gələn sorğularda race condition-dan qorunur.
 - **Fayl saxlanması:** Bütün fayllar **Cloudflare R2** bucket-ində saxlanılır (server diskində yoxdur); meta məlumatlar Supabase PostgreSQL-də qalır.
 
 ## Texnologiyalar
@@ -143,19 +143,18 @@ Sonra Render Dashboard → **Manual Deploy → Deploy latest commit** (Auto Depl
 
 ### Admin
 1. `/admin.html` səhifəsinə keçin və `ADMIN_PASSWORD` ilə daxil olun.
-2. **Tələbələrin idarəsi** və ya sağ panelin **Tələbələr** tabında tələbələri əlavə edin:
+2. **Tələbələrin idarəsi** və ya **İdarəetmə alətləri → Tələbələr** tabında tələbələri əlavə edin:
    - Tək-tək: Ad, Soyad, FİN, (istəyə bağlı) Yarımqrup
    - Toplu: hər sətirdə `Ad Soyad FİN [Yarımqrup]`, ulduz üçün sətrin əvvəlinə `*`
-3. **Fənnlərin idarəsi** və ya sağ panelin **Fənlər** tabında fənn yaradın, deadline və icazəli formatları təyin edin.
+3. **Fənnlərin idarəsi** və ya **İdarəetmə alətləri → Fənlər** tabında fənn yaradın, deadline və icazəli formatları təyin edin.
 4. Fənnə klikləyərək statusu görün; sürətli filtr və **Yarımqrup ZIP** ilə yalnız seçilmiş qrupu endirin.
-5. Sağ kənardakı **İdarəetmə** düyməsi ilə drawer-i açıb monitorinq, tələbə CRUD, fənn ayarları, yaddaş statusu, **Mövzular** və audit tarixçəsindən istifadə edin.
+5. Üst paneldəki **İdarəetmə alətləri** (və ya **Referat mövzuları**) düyməsi ilə bütün səhifəni əhatə edən idarəetmə görünüşünü açıb monitorinq, tələbə CRUD, fənn ayarları, yaddaş statusu, **Mövzular** və audit tarixçəsindən istifadə edin.
 6. **Mövzular** tabında fənn seçib nömrələnmiş mövzuları olan `.docx` və ya şəkil yükləyin (OCR), yaxud mətni yapışdırıb **"Mətndən oxu"** düyməsinə basın. Siyahını yoxlayıb düzəldin və **"Siyahını Yadda Saxla"** ilə Supabase-ə yazın. Aşağıda hər mövzunu kimin seçdiyini görə və **"Seçimi ləğv et (Boşalt)"** ilə boşalda bilərsiniz.
 
 ### Tələbə
-1. `/` səhifəsində Ad, Soyad, FİN ilə daxil olun.
-2. Fənni seçin (deadline keçibsə yükləmə bağlı görünür).
-3. Əgər fənn üçün referat mövzuları əlavə edilibsə, boş mövzulardan birini seçib **"Seçimi təsdiqlə"** düyməsinə basın. Tutulmuş mövzular seçilməzdir; təsdiqdən sonra başqa mövzu seçə bilməzsiniz.
-4. Fənn üçün icazəli formatlarda Word və/və ya Slayd faylını yükləyin; lazım olduqda əvəz edin və ya silin.
+1. `/` səhifəsində Ad, Soyad, FİN ilə daxil olun; **Referat seçimi** / **Fayl yükləmə** tabları dərhal görünür.
+2. **Referat seçimi** tabında fənni seçib boş mövzulardan birini seçin və **"Seçimi təsdiqlə"** düyməsinə basın. Tutulmuş mövzular seçilməzdir; yanlış seçimsə **"Seçimi dəyiş"** ilə ləğv edib başqa mövzu seçə bilərsiniz.
+3. **Fayl yükləmə** tabında həmin fənn üçün icazəli formatlarda Word və/və ya Slayd faylını yükləyin; lazım olduqda əvəz edin və ya silin (deadline keçibsə yükləmə bağlı görünür). Tablar arasında fənn modalının içindən də keçid edə bilərsiniz.
 
 ## Qeydlər və məhdudiyyətlər
 
