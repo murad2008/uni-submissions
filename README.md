@@ -143,12 +143,12 @@ Sonra Render Dashboard → **Manual Deploy → Deploy latest commit** (Auto Depl
 
 ### Admin
 1. `/admin.html` səhifəsinə keçin və `ADMIN_PASSWORD` ilə daxil olun.
-2. **Tələbələrin idarəsi** və ya **İdarəetmə alətləri → Tələbələr** tabında tələbələri əlavə edin:
+2. **Tələbələrin idarəsi** və ya sağ kənardakı **İdarəetmə → Tələbələr** bölməsində tələbələri əlavə edin:
    - Tək-tək: Ad, Soyad, FİN, (istəyə bağlı) Yarımqrup
    - Toplu: hər sətirdə `Ad Soyad FİN [Yarımqrup]`, ulduz üçün sətrin əvvəlinə `*`
-3. **Fənnlərin idarəsi** və ya **İdarəetmə alətləri → Fənlər** tabında fənn yaradın, deadline və icazəli formatları təyin edin.
+3. **Fənnlərin idarəsi** və ya **İdarəetmə → Fənlər** bölməsində fənn yaradın, deadline və icazəli formatları təyin edin.
 4. Fənnə klikləyərək statusu görün; sürətli filtr və **Yarımqrup ZIP** ilə yalnız seçilmiş qrupu endirin.
-5. Üst paneldəki **İdarəetmə alətləri** (və ya **Referat mövzuları**) düyməsi ilə bütün səhifəni əhatə edən idarəetmə görünüşünü açıb monitorinq, tələbə CRUD, fənn ayarları, yaddaş statusu, **Mövzular** və audit tarixçəsindən istifadə edin.
+5. Saytın **sağ kənarındakı «İdarəetmə» tutacağına** basın — **«Əlavə alətlər»** pəncərəsi açılır. İstədiyiniz bölməyə (Monitorinq, Tələbələr, Fənlər, Yaddaş, **Mövzular**, Tarixçə) basdıqda birbaşa həmin bölmənin **tam səhifə** görünüşünə keçir (`#topics` və s.); üst paneldəki **«Referat mövzuları»** düyməsi isə birbaşa Mövzular səhifəsinə aparır.
 6. **Mövzular** tabında fənn seçib nömrələnmiş mövzuları olan `.docx` və ya şəkil yükləyin (OCR), yaxud mətni yapışdırıb **"Mətndən oxu"** düyməsinə basın. Siyahını yoxlayıb düzəldin və **"Siyahını Yadda Saxla"** ilə Supabase-ə yazın. Aşağıda hər mövzunu kimin seçdiyini görə və **"Seçimi ləğv et (Boşalt)"** ilə boşalda bilərsiniz.
 
 ### Tələbə

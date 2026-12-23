@@ -26,7 +26,6 @@
         <div class="topbar-actions">
           <a class="btn btn-ghost btn-small" href="/">Tələbə səhifəsi</a>
           <button id="topicQuickBtn" class="btn btn-secondary btn-small hidden" type="button">Referat mövzuları</button>
-          <button id="drawerHandle" class="btn btn-primary btn-small hidden" type="button">İdarəetmə alətləri</button>
           <button id="adminLogoutBtn" class="btn btn-ghost btn-small hidden" type="button">Çıxış</button>
         </div>
       </div>
@@ -261,6 +260,33 @@
         <span class="footer-muted">Admin panel</span>
       </div>
     </footer>
+  </div>
+
+  <!-- RIGHT-EDGE HANDLE + TOOLS MENU WINDOW -->
+  <button id="drawerHandle" class="drawer-handle hidden" type="button" aria-label="İdarəetmə alətlərini aç" aria-expanded="false" title="İdarəetmə alətləri">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    <span>İdarəetmə</span>
+  </button>
+
+  <div id="toolsMenu" class="tools-menu hidden" role="menu" aria-label="İdarəetmə paneli">
+    <div class="tools-menu-head">
+      <div>
+        <p class="eyebrow">İdarəetmə paneli</p>
+        <h3 class="tools-menu-title">Əlavə alətlər</h3>
+      </div>
+      <button id="toolsMenuClose" class="icon-btn" type="button" aria-label="Bağla">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p class="tools-menu-hint">Bölmə seçin — birbaşa həmin səhifəyə keçəcək.</p>
+    <div class="tools-menu-list">
+      <button class="tools-menu-item tools-menu-highlight" type="button" role="menuitem" data-menu-tab="topics">Referat mövzuları</button>
+      <button class="tools-menu-item" type="button" role="menuitem" data-menu-tab="monitoring">Monitorinq</button>
+      <button class="tools-menu-item" type="button" role="menuitem" data-menu-tab="students">Tələbələr</button>
+      <button class="tools-menu-item" type="button" role="menuitem" data-menu-tab="subjects">Fənlər</button>
+      <button class="tools-menu-item" type="button" role="menuitem" data-menu-tab="storage">Yaddaş</button>
+      <button class="tools-menu-item" type="button" role="menuitem" data-menu-tab="audit">Tarixçə</button>
+    </div>
   </div>
 
   <!-- FULL-PAGE ADMIN TOOLS VIEW -->

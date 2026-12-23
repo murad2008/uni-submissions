@@ -1548,8 +1548,104 @@ code {
 }
 
 /* ===========================================
-   Full-page admin tools view
+   Right-edge handle -> tools menu -> full-page view
    =========================================== */
+.drawer-handle {
+  position: fixed;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 11px;
+  border: 0;
+  border-radius: 12px 0 0 12px;
+  background: var(--primary);
+  color: #fff;
+  box-shadow: -4px 4px 18px rgba(31, 42, 46, 0.22);
+  transition: background var(--transition), transform var(--transition);
+}
+
+.drawer-handle:hover {
+  background: var(--primary-hover);
+  transform: translateY(-50%) translateX(-2px);
+}
+
+.drawer-handle span {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.tools-menu {
+  position: fixed;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 120;
+  width: min(280px, calc(100vw - 28px));
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 16px 48px rgba(20, 30, 34, 0.22);
+  animation: fadeIn 160ms ease-out;
+}
+
+.tools-menu-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tools-menu-title {
+  margin: 2px 0 0 0;
+  font-size: 18px;
+  color: var(--ink);
+}
+
+.tools-menu-hint {
+  margin: 10px 0 14px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.tools-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tools-menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  border: 1px solid var(--line-light);
+  border-radius: 9px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), border-color var(--transition), color var(--transition);
+}
+
+.tools-menu-item:hover {
+  border-color: var(--primary);
+  background: var(--primary-pale);
+  color: var(--primary);
+}
+
+.tools-menu-highlight {
+  border-left: 3px solid var(--primary);
+}
+
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -1815,6 +1911,16 @@ code {
   .quick-filters #clearFiltersBtn {
     grid-column: 1 / -1;
     justify-self: start;
+  }
+  .drawer-handle {
+    padding: 12px 8px;
+  }
+  .drawer-handle span {
+    font-size: 11.5px;
+  }
+  .tools-menu {
+    right: 8px;
+    width: min(280px, calc(100vw - 16px));
   }
   .form-row,
   .settings-grid {

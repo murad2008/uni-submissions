@@ -76,6 +76,8 @@
   const deleteUnstarredBtn = $('deleteUnstarredBtn');
 
   const drawerHandle = $('drawerHandle');
+  const toolsMenu = $('toolsMenu');
+  const toolsMenuClose = $('toolsMenuClose');
   const drawerBackdrop = $('drawerBackdrop');
   const adminDrawer = $('adminDrawer');
   const drawerClose = $('drawerClose');
@@ -167,7 +169,10 @@
     adminLogoutBtn.classList.toggle('hidden', !show);
     drawerHandle.classList.toggle('hidden', !show);
     topicQuickBtn.classList.toggle('hidden', !show);
-    if (!show) closeDrawer();
+    if (!show) {
+      closeToolsMenu();
+      closeDrawer();
+    }
   }
 
   async function api(path, options = {}) {
@@ -248,6 +253,7 @@
       setAdminPassword(password);
       showDashboard(true);
       await refreshAll();
+      syncHashView();
       $('adminPassword').value = '';
     } catch (err) {
       setLoginError(err.message);
@@ -838,21 +844,57 @@
     }
   }
 
-  // ---------- Drawer: open / close / tabs ----------
+  // ---------- Right-edge handle / tools menu / full-page views ----------
+  const VALID_TABS = new Set(['monitoring', 'students', 'subjects', 'storage', 'topics', 'audit']);
+
+  function openToolsMenu() {
+    toolsMenu.classList.remove('hidden');
+    drawerHandle.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeToolsMenu() {
+    toolsMenu.classList.add('hidden');
+    drawerHandle.setAttribute('aria-expanded', 'false');
+  }
+
+  function setViewHash(tabName) {
+    const url = location.pathname + location.search + '#' + tabName;
+    history.replaceState(null, '', url);
+  }
+
+  function clearViewHash() {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  function syncHashView() {
+    if (!isAuthed()) return;
+    const tab = location.hash.replace(/^#/, '');
+    if (VALID_TABS.has(tab)) {
+      closeToolsMenu();
+      openDrawer(tab);
+    } else if (state.drawerOpen) {
+      closeDrawer();
+    }
+  }
+
   function openDrawer(tabName) {
+    const tab = VALID_TABS.has(tabName) ? tabName : state.activeTab;
+    closeToolsMenu();
+    setViewHash(tab);
     state.drawerOpen = true;
     drawerBackdrop.classList.remove('hidden');
     adminDrawer.classList.remove('hidden');
     adminDrawer.setAttribute('aria-hidden', 'false');
     requestAnimationFrame(() => adminDrawer.classList.add('open'));
     document.body.style.overflow = 'hidden';
-    activateTab(tabName || state.activeTab);
+    activateTab(tab);
     drawerClose.focus();
   }
 
   function closeDrawer() {
     if (!state.drawerOpen) return;
     state.drawerOpen = false;
+    clearViewHash();
     adminDrawer.classList.remove('open');
     adminDrawer.setAttribute('aria-hidden', 'true');
     drawerBackdrop.classList.add('hidden');
@@ -865,6 +907,7 @@
   function activateTab(tabName) {
     if (!tabName) return;
     state.activeTab = tabName;
+    if (state.drawerOpen) setViewHash(tabName);
     drawerTabs.querySelectorAll('.drawer-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
@@ -1477,14 +1520,34 @@
     bulkStudentForm.addEventListener('submit', bulkAddStudents);
     deleteUnstarredBtn.addEventListener('click', deleteUnstarredStudents);
 
-    // Full-page tools view
-    drawerHandle.addEventListener('click', () => openDrawer(state.activeTab));
+    // Right-edge handle -> tools menu window -> full-page view
+    drawerHandle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (toolsMenu.classList.contains('hidden')) openToolsMenu();
+      else closeToolsMenu();
+    });
+    toolsMenuClose.addEventListener('click', closeToolsMenu);
+    toolsMenu.addEventListener('click', (e) => {
+      const item = e.target.closest('[data-menu-tab]');
+      if (item) openDrawer(item.getAttribute('data-menu-tab'));
+    });
+    document.addEventListener('click', (e) => {
+      if (!toolsMenu.classList.contains('hidden') &&
+          !toolsMenu.contains(e.target) &&
+          e.target !== drawerHandle &&
+          !drawerHandle.contains(e.target)) {
+        closeToolsMenu();
+      }
+    });
     topicQuickBtn.addEventListener('click', () => openDrawer('topics'));
     drawerClose.addEventListener('click', closeDrawer);
     drawerBackdrop.addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && state.drawerOpen) closeDrawer();
+      if (e.key !== 'Escape') return;
+      if (!toolsMenu.classList.contains('hidden')) closeToolsMenu();
+      else if (state.drawerOpen) closeDrawer();
     });
+    window.addEventListener('hashchange', syncHashView);
     drawerTabs.addEventListener('click', (e) => {
       const btn = e.target.closest('.drawer-tab');
       if (btn) activateTab(btn.dataset.tab);
@@ -1561,6 +1624,7 @@
         await api('/api/admin/stats');
         showDashboard(true);
         await refreshAll();
+        syncHashView();
       } catch (err) {
         setAdminPassword('');
         showDashboard(false);
