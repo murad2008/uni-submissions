@@ -5,7 +5,7 @@
  * - Subjects CRUD
  * - Per-subject report + quick filters + ZIP (whole subject / subgroup) + cleanup
  * - Student whitelist CRUD (single + bulk) + delete
- * - Right slide-over drawer: Monitorinq, Tələbələr, Fənlər, Yaddaş, Tarixçə
+ * - "İdarəetmə" menu -> full-page views: Monitorinq, Tələbələr, Fənlər, Yaddaş, Mövzular, Tarixçə
  */
 (() => {
   'use strict';
@@ -33,7 +33,6 @@
   const adminLoginForm = $('adminLoginForm');
   const adminLoginError = $('adminLoginError');
   const adminLogoutBtn = $('adminLogoutBtn');
-  const topicQuickBtn = $('topicQuickBtn');
 
   const usedStorageText = $('usedStorageText');
   const quotaStorageText = $('quotaStorageText');
@@ -168,7 +167,6 @@
     adminDashboard.classList.toggle('hidden', !show);
     adminLogoutBtn.classList.toggle('hidden', !show);
     drawerHandle.classList.toggle('hidden', !show);
-    topicQuickBtn.classList.toggle('hidden', !show);
     if (!show) {
       closeToolsMenu();
       closeDrawer();
@@ -1520,7 +1518,7 @@
     bulkStudentForm.addEventListener('submit', bulkAddStudents);
     deleteUnstarredBtn.addEventListener('click', deleteUnstarredStudents);
 
-    // Right-edge handle -> tools menu window -> full-page view
+    // "İdarəetmə" button -> tools menu window -> full-page view
     drawerHandle.addEventListener('click', (e) => {
       e.stopPropagation();
       if (toolsMenu.classList.contains('hidden')) openToolsMenu();
@@ -1539,7 +1537,6 @@
         closeToolsMenu();
       }
     });
-    topicQuickBtn.addEventListener('click', () => openDrawer('topics'));
     drawerClose.addEventListener('click', closeDrawer);
     drawerBackdrop.addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (e) => {
